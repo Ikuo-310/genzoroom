@@ -545,7 +545,7 @@ Windows Desktopでは、採色済みPoint Color項目に「範囲を表示 / Sho
 - 主なNative対象は`crates/mcp/src/tools.rs`（`render_preview`／`render_region_preview` schema・引数）、`crates/mcp/src/headless.rs`（Whole／Region描画ジョブへのOverlay適用）、およびMCPテスト。既存の`RenderJob::with_overlay(Overlay::PointColorRange(index))`を利用する。
 - Whole `render_preview`では任意の整数`point_color_range_index`（0〜7）を受け、通常のWhole render jobへ適用する。Region `render_region_preview`では`render`操作の`target`外側に同じ任意引数を置き、既存target schemaとplan操作を変えない。両方ともDraft／Fullを許可する。引数省略時は通常描画。
 - 適用条件違反（不正／不存在index、Before、crop_edit、Region plan等）は明示エラーとし、Overlay指定を黙って通常画像へフォールバックしない。適用時だけ結果metadataへ`pointColorRangeIndex`を追加する。Frame、Geometry、品質、画像応答形式は維持する。
-- managed patch統合時にはmanifestへ`pointColorRangeContract: 1`を追加し、build probe・build receipt・Native成果物照合処理から同契約を確認する。現行manifestとpatch記録のSHA-256は一致する。
+- 当時のP1-B統合時点ではmanifestへ`pointColorRangeContract: 1`を追加し、build probe・receipt・Native成果物照合から契約を確認した。ここに記録したCommit／digestは工程時点の履歴値であり、現行値との一致を主張しない。現行patch digest・targets・contract一覧は[manifest](../../../native/lightcraft/manifest.json)、責務別移植索引は[更新ガイド](UPDATE_GUIDE.md#現行managed-patch責務別索引)を参照する。
 
 ### GenzoRoom統合経路
 

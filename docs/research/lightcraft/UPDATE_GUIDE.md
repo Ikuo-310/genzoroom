@@ -1,25 +1,84 @@
 # LightCraft 更新・GenzoRoomパッチ管理
 
-> **更新方針:** 恒久的な責務・最小API・patch管理は[統合契約](LIGHTCRAFT_INTEGRATION_CONTRACT.md)を正本とする。v0.20.0移植は[移植計画](LIGHTCRAFT_V020_UPGRADE_PLAN.md)の正式改訂に従う。以下のv0.18.1固有の契約・互換性・probeは現行構成の記録であり、次版への機械的な移植要件ではない。固定commit、patch、build、実binaryとreceiptの再現性確認は引き続き必要である。
+> **現行管理基準（main、2026-11-29）:** LightCraft v0.20.0、固定upstream `192ff72923c39e6623f2c7ff67ab3a119deb8071`。固定値、正式patchのdigest／targets／行数、Native契約番号は [`native/lightcraft/manifest.json`](../../../native/lightcraft/manifest.json) を正本とする。恒久的な責務・統合原則は[統合契約](LIGHTCRAFT_INTEGRATION_CONTRACT.md)、v0.20.0移植時の履歴は[移植計画](LIGHTCRAFT_V020_UPGRADE_PLAN.md)を参照する。
 
-この手順は開発用・配布用のどちらにも適用する。featureブランチの管理基準は **v0.20.0 / `192ff72923c39e6623f2c7ff67ab3a119deb8071`**。固定値とpatch digest・targetsの正本は [`native/lightcraft/manifest.json`](../../../native/lightcraft/manifest.json)。独自変更は本家commitに含めずGit patchとして保存する。patchはfull-index形式とし、`.gitattributes`でLFを固定する。
+## 現行更新手順
 
-## v0.20.0 Preview／WB candidateの再現手順
-
-固定commitのcleanな専用checkoutを用意し、既存のsourceやcheckpointを上書きしない。次の`$source`はそのcheckoutを指す。現行WB candidateはmanifestの`developmentTargetDir`で分離し、P1／以前のP3 Region EXEとreceiptを上書きしない。
+LightCraftを更新するときは既存source／checkpointを上書きせず、まだ存在しない専用パスへmanifestの`commit`と`version`に合うclean checkoutを用意する。manifestにある全managed patchを一度ずつ適用し、実source差分がpatchの累積内容だけであることをbuild.pyで確認する。部分適用、重複適用、staged／untracked source、未知の差分、HEAD／version不一致は受け入れない。
 
 ```powershell
-$source = Join-Path $PWD '.tmp/lightcraft-0.20.0-p3'
+$source = Join-Path $PWD '.tmp/lightcraft-0.20.0-managed'
+$upstream = '<LightCraft official repository URL>'
+$manifest = Get-Content -Raw native/lightcraft/manifest.json | ConvertFrom-Json
+git clone $upstream $source
+git -C $source checkout --detach $manifest.commit
 .\.venv\Scripts\python.exe native/lightcraft/build.py --source $source --apply
 .\.venv\Scripts\python.exe native/lightcraft/build.py --source $source --build
-.\.venv\Scripts\python.exe native/lightcraft/build.py --binary "$source\target-p3-wb\release\lightcraft-cli.exe"
+$exe = Join-Path $source "$($manifest.developmentTargetDir)\release\lightcraft-cli.exe"
+.\.venv\Scripts\python.exe native/lightcraft/build.py --binary $exe
+Get-FileHash -Algorithm SHA256 $exe
 ```
 
-`--apply`は固定HEAD・upstream version・patch digestとtargetsを検査し、cleanな状態に順に適用する。部分・重複適用や未知のsource差分は拒否する。`--build`はfocused Native testと `cargo build --release --locked --no-default-features -p lightcraft-cli` を実行し、実EXEのMCP schema・settings・Whole／Crop／Before／Draft／Full／RegionのPNG・Frame・window・応答種別・実品質・異常応答を確認する。さらに`estimate_white_balance`のreadOnly schema、candidate identity echo、candidate取得前後のsettings不変、範囲外座標の拒否を確認してから隣接receiptを発行する。WB候補は標準LightCraft計算を使い、settings適用はGenzoRoomの既存History操作が担う。Regionは標準Engineの`region_job`／`region_job_before`を呼ぶ。StageCache、GPU execution、allocation情報は公開契約にしない。現在のmanifest／receiptは`wholeFrameContract`、`cropEditContract`、`beforeAfterContract`、`draftContract`、`regionContract`、`geometryDescriptorContract`、`wbContract`を管理する。`--binary`は実EXEのSHA-256とmanifest／receiptの一致、および実応答を再検査する。manifest変更時は `sync_identity.py` でFrontend identityを生成する。
+$upstream`はLightCraft公式upstreamのclone URLを指す。`--apply`はmanifest／patch digest・ordered targets・upstream HEAD／versionを検証し、`git apply --check`後に適用する。`--build`はlocked MCP focused tests、release CLI build、生成EXE自身へのschema・応答probeを実行し、成功後に限って隣接`lightcraft-cli.genzoroom.json` receiptを発行する。現行probeはWhole／Crop／BeforeAfter／Draft／WB／Histogram／Waveform、Region、Point Color、Sharpen、Headless Residentを対象とし、合成入力のprobeと実RAW受入を区別する。`--binary`はmanifest・隣接receipt・実EXE SHA-256と実応答契約を再照合する。正確な対象や条件は現行[`build.py`](../../../native/lightcraft/build.py)を参照し、工程当時のprobe結果は履歴として扱う。
 
-## 以下のv0.18.1以前の記録
+ビルドEXEと隣接receiptは必ず同じbuild世代の組として扱う。Windows開発checkoutでartifactを自動検出させるときは、manifestの`developmentTargetDir`に従う場所へ両方を配置する。現在は`target-p1a-histogram`であり、開発候補の形は`.tmp/lightcraft-<version-suffix>/<developmentTargetDir>/release/lightcraft-cli.exe`と隣接receiptである。resolver候補順は`.tmp/lightcraft-0.20.0-p3/`、`-p1/`、`-0.20.0/`、`-0.20/`。各候補で最初に存在するEXEを選び、そのartifact gateが不合格でも次候補へfallbackしない。`GENZOROOM_LIGHTCRAFT_EXE`環境変数のキーが存在すれば自動検出より優先され、空指定でも自動検出を止める。明示指定EXEも同じreceipt／SHA／manifest契約検証を受ける。resolverはWindows非frozen開発checkoutでのみ`.tmp`を探索し、frozen配布版では探索しない。
 
-以下の標準受入・手順・契約番号・実行例は旧managed構成の記録であり、v0.20.0の手順や完了条件ではない。変更する機能に必要な検証は[移植計画](LIGHTCRAFT_V020_UPGRADE_PLAN.md)に従う。v0.18.1の検証と未確認事項は[追随記録](LIGHTCRAFT_0_18_1_UPGRADE_REVIEW.md)、U3は[追随調査§15](LIGHTCRAFT_0_14_UPGRADE_REVIEW.md#15-u3実装検証結果2026-10-26)を参照する。
+次回更新では上流に同等機能があるかを責務別索引に沿って確認し、必要なGenzoRoom接続契約を満たす場合にのみ個別patchを廃止する。上流API名や構造体名の一致だけで廃止せず、LightCraft内部の現像式、CPU／GPU選択、cache・memory管理をGenzoRoom固有の移植要件にしない。関係するNative focused test、build.py probe、Backend／Frontendの接続境界テストを選び、全suiteや性能benchmarkへ自動拡大しない。
+
+## 現行managed patch責務別索引
+
+現行manifestは単一の正式patch [`0001-v0.20.0-whole-frame.patch`](../../../native/lightcraft/patches/0001-v0.20.0-whole-frame.patch)（19ファイル、46 hunk）を管理する。以下の機能群はパッチ内の全hunkを目的別に割り当てた索引である。記載順は責務であり、patch内固定行番号に依存しない。
+
+| 責務・変更目的 | Native対象・変更 | 維持する契約／上流比較点 | 詳細・既存focused検証 |
+|---|---|---|---|
+| 実描画Frameの伝播 | `pipeline::Rendered`、CPU `render_impl`、GPU `Output::Image`、Engine quick/render job、slide title、UI fixture | 実際に描画した結果に対応するFrame。CPU/GPUで同じ返却境界。fixtureのsynthetic resultはFrameなし | [Geometry descriptor調査](REGION_GEOMETRY_DESCRIPTOR_INVESTIGATION.md)、`probe_whole_frame`、Engine geometry／Whole tests |
+| Geometry IDと原本寸法 | `pipeline::Frame::native_size_at`、`mcp::preview::canonical_crop/frame_metadata`、MCP module、`sha2`依存（Cargo.toml／Cargo.lock） | Geometry descriptor 2、original-grid寸法、Whole／Regionで同じgeometry identity。cropは原本gridへ正規化 | [Geometry descriptor調査](REGION_GEOMETRY_DESCRIPTOR_INVESTIGATION.md#6)、`probe_whole_frame`、Region probe |
+| Whole／Before・After／Draft・Full | `mcp::headless`、`mcp::tools::{helper_tools,render_photo,image_result,call_tool}` | `wholeFrameContract:1`、`beforeAfterContract:1`、`draftContract:1`。標準Engine jobの実画像・kind・quality・frameとの対応 | [v0.20.0移植計画](LIGHTCRAFT_V020_UPGRADE_PLAN.md)の完了記録、MCP Whole tests、`probe_whole_frame` |
+| Crop編集Preview | `mcp::tools` schema／dispatch、`mcp::headless` crop-edit経路 | `cropEditContract:1`、uncropped bitmapと通常Wholeのgeometry domain分離、通常whole rendering設定を変えない | Crop関連MCP tests、`probe_whole_frame`、[architecture Crop履歴](../../architecture.md) |
+| Region plan／render | Headless Region dispatch、`region_schema.json`、`preview` metadata bridge | `regionContract:1`＋`geometryDescriptorContract:2`。plan／render schema、実window、同じWhole geometry。別応答契約 | [Region設計](RAW_REGION_PREVIEW_DESIGN.md)、[Geometry descriptor調査](REGION_GEOMETRY_DESCRIPTOR_INVESTIGATION.md)、Region tests／`region_probe.py` |
+| 読み取り専用WB候補 | `engine::cmd::develop::{wb_candidate,specs}`、`pipeline::Frame::wb_source_point`、MCP helper／schema | `wbContract:1`。候補取得はread-only、identity echo、通常History操作で適用 | [WB Native契約](WB_NATIVE_CONTRACT.md)、WB Native/MCP tests、`probe_whole_frame` |
+| Point Color範囲表示 | 既存OverlayをWhole／Region renderへ渡す`tools`／`headless`分岐とmetadata | `pointColorRangeContract:1`、Afterだけ、適用時だけindexをecho、通常Preview／planを変えない | [Point Color統合記録](POINT_COLOR_INTEGRATION.md)、Point Color MCP tests、`point_color_range_probe.py` |
+| Sharpen一時可視化 | `tools` schema、`headless` Whole dispatch | `sharpenPreviewContract:1`、既存Overlayを一時After Wholeで使い、通常設定／Region／Historyを変えない | [Detail controls統合記録](DETAIL_CONTROLS_INTEGRATION.md)、Sharpen MCP tests、`sharpen_preview_probe.py` |
+| Headless Resident解放・退役・Import | `engine::Session::retire_headless_photo`、`mcp::headless` lifecycle tools／state | `headlessResidentContract:1`。release／retire／import結果とconfirmed ID、部分・不明結果契約 | [Filmstrip Session Optimization](FILMSTRIP_SESSION_OPTIMIZATION.md#p2-4-lightcraft-resident自律入替の正式統合)、Engine/MCP Resident tests、`probe_headless_resident` |
+| Histogram metadata | 既存`Rendered.histogram`を`tools` response metadataとschema markerへ公開 | `histogramContract:1`、RGB/Luma 256 binsとsample数。Native metadataは特殊Wholeにも残り、転送／pack有無とは別 | [SCOPE_INTEGRATION §14](SCOPE_INTEGRATION.md#14-p2実装完了完了監査記録2026-11-29)、Whole MCP tests、`probe_whole_frame` |
+| RGBY Waveform | `mcp::waveform::Waveform::from_rgba8`、`tools::render_photo` internal routing、module registration | `waveformContract:2`、normal headless PNG Wholeの第三content `genzoroom-waveform-v2:`、65,536 bytes／87,384 Base64 chars。特殊Whole／Region／JPEG/public render_photoは含めない | [SCOPE_INTEGRATION §14](SCOPE_INTEGRATION.md#14-p2実装完了完了監査記録2026-11-29)、7 waveform unit tests、`probe_whole_bytes`／`probe_whole_frame` |
+| Tests・schema・fixture・補助依存 | `engine/src/tests.rs`、`mcp/src/tests.rs`、`mcp/src/region_schema.json`、`mcp/src/lib.rs`、`mcp/Cargo.toml`、`Cargo.lock` | 上記契約のresponse assertions、schema markers、Region schema、test／runtimeで必要な固定済み`sha2`依存。各schema対は別契約として照合 | build.pyのNative test／実binary probes、Region schema照合。機能別リンク先に目的ごとの詳細あり |
+
+#### 全patch target／hunkの責務割当
+
+次表は正式patchにある全46 hunkを19 targetごとに照合した一覧である。対象関数・構造体と目的で分類し、行番号やpatch内の前後位置を移植判断のキーにしない。
+
+| Patch target | Hunk | 責務・変更目的 |
+|---|---:|---|
+| `Cargo.lock` | 1 | Geometry descriptor生成に用いる既存workspace `sha2`依存のMCP解決 |
+| `crates/engine/src/cmd/develop.rs` | 2 | 読み取り専用WB候補command／spec |
+| `crates/engine/src/lib.rs` | 1 | Headless SessionのPhoto退役処理 |
+| `crates/engine/src/media/quick.rs` | 1 | 実render結果のFrame伝播 |
+| `crates/engine/src/media/render.rs` | 4 | RenderJob結果Frameおよびoverlay関連Whole出力 |
+| `crates/engine/src/slide_title.rs` | 1 | quick/render結果型のFrameフィールド追随 |
+| `crates/engine/src/tests.rs` | 1 | Resident退役時のSession／Photo状態検証 |
+| `crates/gpu/src/render.rs` | 2 | GPU実render結果からpipeline Frameを伝播 |
+| `crates/mcp/Cargo.toml` | 1 | descriptor hash用のworkspace `sha2`依存 |
+| `crates/mcp/src/headless.rs` | 6 | Whole／Crop／Region描画dispatch、WB／overlay接続、Resident lifecycle |
+| `crates/mcp/src/lib.rs` | 1 | preview／waveform等のMCP module登録 |
+| `crates/mcp/src/preview.rs` | 1 | 実Frame metadata、canonical crop、geometry descriptor |
+| `crates/mcp/src/region_schema.json` | 1 | Native Region plan／render schema artifact |
+| `crates/mcp/src/tests.rs` | 4 | MCP tools/schema、Whole／WB／Region／overlay／Resident response tests |
+| `crates/mcp/src/tools.rs` | 13 | Whole／BeforeAfter／Draft、Crop、Region、WB、Point Color、Sharpen、Histogram、Waveform公開境界 |
+| `crates/mcp/src/waveform.rs` | 1 | RGBA8からRGBY 128×64集計とlittle-endian u16 pack |
+| `crates/pipeline/src/geometry.rs` | 1 | `Frame::native_size_at`と原本寸法写像 |
+| `crates/pipeline/src/lib.rs` | 3 | Rendered／CPU pipelineでのFrame保持と伝播 |
+| `crates/ui-egui/src/render.rs` | 1 | synthetic UI render fixtureのRendered shape追随 |
+
+合計19 targets／46 hunks。MCP Region schema hunkは`backend/raw_region_native_schema.json`と対になるNative／Backend境界である。これは`backend/raw_region_schema.json`と`frontend/src/rawRegion.schema.json`のBackend／Frontend境界とは別対で、build.pyも個別に照合する。
+
+契約番号の現行一覧もmanifestを正本とする。contract 2は`geometryDescriptorContract`と`waveformContract`。contract 1は`wholeFrameContract`、`cropEditContract`、`beforeAfterContract`、`draftContract`、`regionContract`、`wbContract`、`pointColorRangeContract`、`sharpenPreviewContract`、`headlessResidentContract`、`histogramContract`。RegionのNative／Backend schema対とBackend／Frontend schema対は別の接続境界であり、同一ファイルとして扱わない。
+
+Geometry descriptorを上流機能で置換する場合の比較条件と既存調査は[Geometry descriptor調査§6](REGION_GEOMETRY_DESCRIPTOR_INVESTIGATION.md#6)を参照する。上流の標準機能で実際のFrame、Whole／Region geometry、原本座標、Region window、二つのschema境界を満たせるなら対応patchは廃止候補となる。必要条件はAPI名ではなく利用側契約で判定し、LightCraftのCPU／GPU内部実装や性能を管理しない。
+
+## 履歴資料（現行手順ではない）
+
+以下はv0.18.1以前およびv0.20.0導入時の研究・実装・検証記録である。記載された旧patch一覧、target名、SHA、probe内容、当時の未実装状態は履歴値であり、現行値や更新手順ではない。現行managed構成を判断するときは必ず上記の現行手順・索引とmanifestを使う。
 
 RAW Preview統合はLightCraft v0.14.0で機能完了している。Whole Draft/Full、Native geometry/DPR、Region/Pan/Zoom、Before/After、stale result handling、Recipe restore/RAW Reset、Smoke、Developer Diagnostics RAW Benchmarkを含む。初回RAW open約2秒、cold first Region Plan約660ms（約99.96%がFull source初回生成）、同一document再Plan約0.25msはblocking issueではなく将来の性能最適化候補。条件付きmetadata-only Plan、Full source prewarm、source生成内部最適化は未実装の将来検討であり、[Region設計§18](RAW_REGION_PREVIEW_DESIGN.md#18-raw-preview機能完了と性能課題の扱い2026-10-26)に判断根拠を記録する。
 
@@ -27,7 +86,7 @@ RAW Preview統合はLightCraft v0.14.0で機能完了している。Whole Draft/
 
 このPhase 1記録は読み取り専用Native candidateの導入時点を示し、Frontend／History接続が未実装という当時の記述は現行状態ではない。P3最終工程で既存UI・History経路へ接続済み。現行契約、座標変換、自動検証、patch digest、EXE SHA／receiptは[移植計画のP3最終記録](LIGHTCRAFT_V020_UPGRADE_PLAN.md#p3最終工程wbスポイトポイントカーブ座標統合2026-11-10)と上記v0.20.0再現手順を参照する。[WB Native契約](WB_NATIVE_CONTRACT.md)はAPI設計の履歴・根拠として保持する。
 
-## 標準更新方針
+### 履歴：標準更新方針（当時）
 
 GenzoRoomは開発中のため、LightCraft更新の標準受入は変更に直接関係するfocused regressionに限定する。過去の研究文書やPhase記録は設計背景・当時の受入証跡・問題発生時の調査資料であり、記載された全試験を更新ごとに繰り返す手順ではない。
 
@@ -61,7 +120,7 @@ GenzoRoomは開発中のため、LightCraft更新の標準受入は変更に直�
 
 新versionに有用な修正・改善があり、上記focused regressionに問題がなければ採用できる。旧versionより高速であることや、小さな性能差が改善していることは採用条件ではない。更新手順の正本はこのガイドであり、Phase文書や研究記録の全試験を毎回の要件として扱わない。
 
-## 管理対象
+### 履歴：管理対象（当時）
 
 | パッチ | 目的・変更対象 |
 |---|---|

@@ -1,14 +1,14 @@
 # LightCraft v0.20.0 エンジン載せ換え計画
 
-正式改訂：2026-11-10（Asia/Tokyo）。対象は `feature/lightcraft-v020-port`。恒久的な責務・接続原則は [統合契約](LIGHTCRAFT_INTEGRATION_CONTRACT.md) を正本とする。本節のみを今後のv0.20.0移植計画とし、以下の旧N1〜N6および旧P0・P1〜P12は実施当時の計画・検証履歴として保持する。それらの工程、必須metadata、hunk移植、v0.18.1環境維持の指示は新計画に適用しない。
+**移植履歴文書（2026-11-29更新）:** この文書はv0.20.0移植時の計画・工程・検証記録であり、現行更新手順ではない。現行managed patchの索引・build／artifact手順は[更新ガイド](UPDATE_GUIDE.md)、固定値の正本は[`manifest.json`](../../../native/lightcraft/manifest.json)、恒久原則は[統合契約](LIGHTCRAFT_INTEGRATION_CONTRACT.md)を参照する。旧N1〜N6、P0・P1〜P12とそのhunk割当は当時の記録として保持し、現行patchへ機械的に適用しない。
 
 ### P6-C最終状態（2026-11-13）
 
 P1〜P5およびP6-Aの自動検証を完了した。P6-BのWindows GUI確認はユーザー報告で一巡し、報告範囲内で問題なし。Cropの「すべてリセット」はCrop／Aspect／Straighten／Flipを初期化し、90° rotationを維持する期待動作だった。これはユーザー実施の限定的な受入報告であり、全操作・全組合せの網羅検証ではない。P6-Cでは`origin/main`との差分監査と文書整理を実施し、`main`への統合・pushは行わない。
 
-H1はReset検証と完全snapshot復元の修正を実装済みで、P4〜P5のRecipe／History／Thumbnail／Export検証を含む。旧監査Findingは履歴として残し、修正済みと明示する。M1〜M5には責務境界・内部metadata依存・座標adapterなどの保守課題が残るが、今回範囲の受入を止める再現済み不具合ではない。M6 Developer RAW Preview Diagnosticsは旧`metrics.execution`／`metrics.stageCache`前提のテスト4件が引き続き失敗する。これは診断画面／測定契約の未解決事項で、通常のPreview・編集処理の失敗を示すものではなく、別工程に残す。P6-Cの監査で新たな製品コード不具合は見つからなかった。
+H1はReset検証と完全snapshot復元の修正を実装済みで、P4〜P5のRecipe／History／Thumbnail／Export検証を含む。旧監査Findingは履歴として残し、修正済みと明示する。M1〜M5には当時の保守観点が記録されている。M6 Developer RAW Preview Diagnosticsでは、この監査時点で旧`metrics.execution`／`metrics.stageCache`前提のテスト4件が失敗したが、後続T3-2（`8e67409`）で公開v0.20.0契約へ更新し、StageCache／execution推定／memory計量／PNG比較を診断契約から除いた。[開発ノート冒頭のDiagnostics更新履歴](../../development-notes.ja.md)を参照。以下のM6失敗件数は当時の検証結果であり現行状態を表さない。P6-C監査で新たな製品コード不具合は見つからなかった。
 
-最終監査で選定したBackend runtime／artifact／settings／Recipe／History／Geometry／Export／Thumbnail／Queue／Immich regression群は**858 passed**。`test_lightcraft_runtime.py`／`test_lightcraft_artifact.py`単独は**65 passed**。`test_raw_diagnostics.py`は既知のM6 mismatchにより**14 passed／4 failed**。Frontend TypeScript checkとproduction buildは成功し、既存のbundle sizeおよびdependency directive warningが出た。P6-CでFrontend source testを追加・変更しておらず、P5-D2のGallery／Export UI focused **253 passed**記録を再利用した。full Frontend／Backend suiteは実施していない。
+最終監査時の検証記録：選定Backend regression群**858 passed**、runtime／artifact単独**65 passed**、当時の`test_raw_diagnostics.py`は旧M6期待との差により**14 passed／4 failed**。Frontend TypeScript checkとproduction buildは成功し、既存bundle size／dependency directive warningが出た。Frontend testを追加・変更していないためP5-D2のGallery／Export UI focused **253 passed**記録を再利用した。full suiteは未実施。4 failedはこの時点の歴史的結果で、後続Diagnostics更新を反映した現行状態の主張ではない。
 
 ### H1限定修正記録（2026-11-12）
 
@@ -486,7 +486,9 @@ BM3D、Radius／Detail等の新UI、Process更新操作、カラーミキサー�
 
 過去の文書内の全試験・benchmarkを更新の必須項目へ昇格させない。歴史的なtarget名・patch名より現行manifestとコードを優先する。本P0で既存研究本文やarchitectureは変更しない。
 
-## 3. managed patchのhunk／契約別対応表
+## 3. 当時のmanaged patch hunk／契約別計画（履歴）
+
+以下の表はfeature branchで計画したv0.20.0移植時の旧patch構成・hunk割当である。現在の正式patchとはファイル・目的・hunk構成が異なる。現行19ファイル・46 hunkの責務別索引は[更新ガイド](UPDATE_GUIDE.md#現行managed-patch責務別索引)のみを使用し、下表を現行移植指示として扱わない。
 
 ### 3.1 契約ID
 
@@ -889,9 +891,9 @@ decoder／database lens変更時、実RAWのWB学習、実際の再選択とSett
 
 累積patch SHA-256: `d8e7dbcceed4e7088f0fbc9d09c7c727bfc03e1ee70e5a916b566e9f2e14ccb6`。checkpoint: `.tmp/lightcraft-v020-state/P4-A1/CHECKPOINT.md`。
 
-## Histogram contract managed patch addition (2026-11-28)
+## 履歴：Histogram contract managed patch addition (2026-11-28)
 
-P1-A extended the existing managed patch `native/lightcraft/patches/0001-v0.20.0-whole-frame.patch` for pinned upstream LightCraft v0.20.0 commit `192ff72923c39e6623f2c7ff67ab3a119deb8071`. Version, upstream and 18 target files are unchanged. The cumulative patch grew from +1,342/-38 to +1,379/-41, a net addition of 34 lines. SHA-256 is `4201676eacbd2ffb91ef78da675cad06e36ba38abf3064579f62b666f89864d0`, matching `native/lightcraft/manifest.json`.
+P1-A時点の履歴。LightCraft v0.20.0の固定upstream `192ff72923c39e6623f2c7ff67ab3a119deb8071`で18 targets、+1,379/−41、SHA-256 `4201676eacbd2ffb91ef78da675cad06e36ba38abf3064579f62b666f89864d0`だった。これはP1完了時の正式patch値であり現行値ではない。現行digest・targets・行数は[`manifest.json`](../../../native/lightcraft/manifest.json)を参照する。
 
 The patch reuses `Rendered.histogram` from the existing Whole Preview render and adds its R/G/B/Luma bins and sample total to preview metadata. It defines the Native metadata contract marker `genzoroom.histogramContract: 1`, adds response assertions and an SDR histogram shape validator, and describes the contract in the `render_preview` tool definition. The implementation does not add a second render or histogram calculation. On future upstream updates, inspect the `render_preview` result construction and tool metadata in `crates/mcp/src/tools.rs`, verify that Whole Before/After and Draft/Full still carry the existing render result's histogram, and run the manifest patch application and actual binary contract probes. Keep the marker synchronized across manifest, build validation and artifact receipt.
 

@@ -406,11 +406,11 @@ ChromaForgeではplaneごとに列総数 `T[c]` と非空列の平均 `M` を求
 
 ### 14.1 Native集計とMCP契約
 
-NativeはWhole Previewで既に生成された表示用RGBA8を一度走査し、通常WholeのPNG書込み前にRGBと整数Lumaを集計する。別の現像、画像コピー、再デコード、追加の画像走査はない。固定サンプル数上限は1,000,000、各軸の上限は1024。`nx=min(width,1024)`、`ny=min(height,max(floor(1,000,000/nx),1))`とし、各軸のサンプル位置は中央寄せの整数式`floor((2*i+1)*dimension/(2*sampleCount))`。128列以上では`floor(sampleX*128/nx)`へ加算し、128列未満では採取列を最近傍対応で128出力列へ展開する。
+NativeはWhole Previewで既に生成された表示用RGBA8を一度走査し、通常WholeのPNG書込み前にRGBと整数Lumaを集計する。別の現像、画像コピー、再デコード、追加の画像走査はない。総サンプル数上限は1,000,000。`nx=min(width,1024)`、`ny=min(height,max(floor(1,000,000/nx),1))`とし、1024の固定上限は横軸だけに適用する。縦軸は残りのサンプル予算で決まり、1×2048では縦2048点をsampleする。各軸のサンプル位置は中央寄せの整数式`floor((2*i+1)*dimension/(2*sampleCount))`。128列以上では`floor(sampleX*128/nx)`へ加算し、128列未満では採取列を最近傍対応で128出力列へ展開する。
 
 出力はR、G、B、Yの4 plane、各128列×64階調、u16飽和加算。RGB階調は`value >> 2`。Yは`(54R + 183G + 19B) >> 8`で整数化し、その後`>> 2`で64段にする。配列順はplane、左から右の列、黒から白の階調。Little-endian固定長は65,536 bytes。alphaは集計重みに使わない。
 
-集計とMCP転送は通常のheadless PNG `render_preview`だけ。通常WholeはPNG image、metadata JSON、第三text content `genzoroom-waveform-v2:` + 標準Base64の3 content。Base64は87,384文字。特殊Whole（Crop／Sharpen／Point Color範囲表示）は2 contentで、Histogram／Waveform Scopeを返さない。Region、JPEG形式、公開`render_photo`、Screenshot、Remote GUI経路へWaveform処理を広げない。公開`render_photo`とheadless `render_preview`の内部指定はRust引数で分離され、内部キーは公開metadataに残らない。
+集計とWaveform MCP転送は通常のheadless PNG `render_preview`だけ。通常WholeはPNG image、metadata JSON、第三text content `genzoroom-waveform-v2:` + 標準Base64の3 content。Base64は87,384文字。特殊Whole（Crop／Sharpen／Point Color範囲表示）は2 contentで、Native metadataには既存Histogramが含まれるがWaveform第三contentはない。BackendはHistogram metadata検証を保ち、binary packとWaveform復号を省略して、HTTPにはPNGだけを返す。Frontendは同じ文書の既存Scopeを保持する。Region、JPEG形式、公開`render_photo`、Screenshot、Remote GUI経路へWaveform処理を広げない。公開`render_photo`とheadless `render_preview`の内部指定はRust引数で分離され、内部キーは公開metadataに残らない。
 
 managed patchは`native/lightcraft/patches/0001-v0.20.0-whole-frame.patch`。19対象ファイル、追加1,663行・削除45行、SHA-256 `2f7e4521af527e2e0132470116a9bb23aadb81a63d1f6f4f3a7a7d715f262150`。manifestは固定upstream、targets、行数、digest、`histogramContract: 1`、`waveformContract: 2`と一致する。正式EXE SHA-256は`71d25c63546c5d89e2f6efab33431abf6bdceea0a6f31434f98d63345d6608eb`でreceiptと一致。固定upstreamへの適用、build、receipt／schema markerと通常／特殊応答のartifact検証に成功した。
 

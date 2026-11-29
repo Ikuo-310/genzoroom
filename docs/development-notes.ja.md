@@ -2565,9 +2565,9 @@ P2はLightCraft v0.20.0と固定upstream `192ff72923c39e6623f2c7ff67ab3a119deb80
 
 ### 確定したデータ契約
 
-Nativeは現像済みRGBA8を同じWhole render内で一度走査する。サンプル上限1,000,000、各軸最大1024、中央寄せの整数格子でsampleし、128列×64階調のR/G/B/Y 4 planeへu16 saturating countを格納する。幅128未満では最近傍対応で128列に展開する。Yは`(54R + 183G + 19B) >> 8`の整数演算後に64階調へ量子化する。固定binaryはLittle-endian 65,536 bytes。2回目の現像、再デコード、画像全体の追加コピーは行わない。
+Nativeは現像済みRGBA8を同じWhole render内で一度走査する。総サンプル上限は1,000,000。`nx=min(width,1024)`、`ny=min(height,max(floor(1,000,000/nx),1))`の中央寄せ整数格子でsampleし、横軸だけが最大1024点、縦軸は残り予算で決まる。1×2048画像では縦2048点を集計する。128列×64階調のR/G/B/Y 4 planeへu16 saturating countを格納する。幅128未満では最近傍対応で128列に展開する。Yは`(54R + 183G + 19B) >> 8`の整数演算後に64階調へ量子化する。固定binaryはLittle-endian 65,536 bytes。2回目の現像、再デコード、画像全体の追加コピーは行わない。
 
-通常headless PNG Whole `render_preview`のみMCP第三contentを持ち、接頭辞は`genzoroom-waveform-v2:`、Base64長は87,384文字。特殊Wholeは従来どおり2 contentでScopeなし。Backend HTTP MIMEは`application/vnd.genzoroom.raw-preview-v2`。通常bodyはPNG＋Histogram 4,100 bytes＋Waveform 65,536 bytes、Scope合計69,636 bytes。特殊WholeはPNGのみ。Region、JPEG、公開`render_photo`、Screenshot等へWaveform集計を波及させない。HistogramはNative既存契約1を維持し、Waveform契約は2。
+通常headless PNG Whole `render_preview`のみMCP第三contentを持ち、接頭辞は`genzoroom-waveform-v2:`、Base64長は87,384文字。特殊WholeのNative MCPは2 contentで、第二metadata JSONに既存Histogramを含むがWaveform第三contentはない。Backendはmetadataを検証し、Histogram packとWaveform decodeを省略する。特殊WholeのHTTP bodyはPNGのみで、Frontendは同一文書の既存Scopeを保持する。通常bodyはPNG＋Histogram 4,100 bytes＋Waveform 65,536 bytes、Scope合計69,636 bytes。Region、JPEG、公開`render_photo`、Screenshot等へWaveform集計を波及させない。HistogramはNative既存契約1を維持し、Waveform契約は2。
 
 ### Frontend表示・同期
 
