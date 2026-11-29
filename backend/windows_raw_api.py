@@ -41,7 +41,7 @@ HISTORY_CONFLICTS = {"raw_history_save_pending", "raw_history_commit_required", 
                      "raw_mixer_interaction_conflict", "raw_point_color_interaction_conflict"}
 LEASE_SECONDS = 180
 LEASE_POLL_SECONDS = 15
-RAW_PREVIEW_MIME = "application/vnd.genzoroom.raw-preview-v1"
+RAW_PREVIEW_MIME = "application/vnd.genzoroom.raw-preview-v2"
 
 
 def _public_region_mapping_reason(mapping, revision, target):

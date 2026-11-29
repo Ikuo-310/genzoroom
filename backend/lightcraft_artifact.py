@@ -37,7 +37,7 @@ def managed_manifest():
             raise ValueError('invalid managed LightCraft manifest')
         if type(value.get('histogramContract')) is not int or value['histogramContract'] != 1:
             raise ValueError('invalid managed LightCraft manifest')
-        if type(value.get('waveformContract')) is not int or value['waveformContract'] != 1:
+        if type(value.get('waveformContract')) is not int or value['waveformContract'] != 2:
             raise ValueError('invalid managed LightCraft manifest')
         return value
     if type(value.get('geometryDescriptorContract')) is not int or value['geometryDescriptorContract'] != 2 \
@@ -108,7 +108,7 @@ def verified_artifact(executable, digest, version):
                         **({'pointColorRangeContract': 1} if MANAGED.get('pointColorRangeContract') == 1 else {}),
                         **({'sharpenPreviewContract': 1} if MANAGED.get('sharpenPreviewContract') == 1 else {}),
                         **({'headlessResidentContract': 1} if MANAGED.get('headlessResidentContract') == 1 else {}),
-                        'histogramContract': 1, 'waveformContract': 1}
+                        'histogramContract': 1, 'waveformContract': 2}
             if not isinstance(value, dict) or type(value.get('wholeFrameContract')) is not int \
                 or any(type(value.get(key)) is not int for key in ('cropEditContract', 'beforeAfterContract', 'draftContract',
                     'regionContract', 'geometryDescriptorContract', 'wbContract', 'pointColorRangeContract', 'sharpenPreviewContract',
@@ -125,7 +125,7 @@ def verified_artifact(executable, digest, version):
                     **({'pointColorRangeContract': 1} if 'pointColorRangeContract' in expected else {}),
                     **({'sharpenPreviewContract': 1} if 'sharpenPreviewContract' in expected else {}),
                     **({'headlessResidentContract': 1} if 'headlessResidentContract' in expected else {}),
-                    'histogramContract': 1, 'waveformContract': 1}
+                    'histogramContract': 1, 'waveformContract': 2}
         expected = {**{key: MANAGED[key] for key in ('version', 'commit', 'patches', 'geometryDescriptorContract')},
                     'binarySha256': digest, 'beforeContract': 1, 'previewContract': 1, 'regionContract': 1,
                     **({'cropEditContract': 1} if MANAGED.get('cropEditContract') == 1 else {}),

@@ -18,7 +18,7 @@ def test_manifest_patch_digest_and_targets():
     assert value["commit"] == "192ff72923c39e6623f2c7ff67ab3a119deb8071"
     assert value['wholeFrameContract'] == 1
     assert value['histogramContract'] == 1
-    assert value['waveformContract'] == 1
+    assert value['waveformContract'] == 2
     assert len(value["patches"]) == 1
     patch = (build.ROOT / value["patches"][0]["file"]).read_text(encoding="utf-8")
     assert '"include_frame"' in patch
@@ -31,7 +31,7 @@ def test_manifest_patch_digest_and_targets():
     {'developmentTargetDir': None}, {'developmentTargetDir': '../target'},
     {'cropEditContract': True}, {'cropEditContract': 2},
     {'histogramContract': True}, {'histogramContract': 2},
-    {'waveformContract': True}, {'waveformContract': 2}, {'waveformContract': None},
+    {'waveformContract': True}, {'waveformContract': 1}, {'waveformContract': 3}, {'waveformContract': None},
 ])
 def test_whole_frame_manifest_rejects_invalid_contract_or_target(tmp_path, changes):
     path = tmp_path / 'manifest.json'
@@ -65,7 +65,7 @@ def test_whole_frame_receipt_claims_only_managed_preview_contracts(tmp_path):
     assert receipt['pointColorRangeContract'] == 1
     assert receipt['sharpenPreviewContract'] == 1
     assert receipt['histogramContract'] == 1
-    assert receipt['waveformContract'] == 1
+    assert receipt['waveformContract'] == 2
 
 
 @pytest.mark.parametrize('value', [True, 2, None])

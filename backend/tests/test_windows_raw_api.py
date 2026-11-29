@@ -356,7 +356,7 @@ def preview_body(doc, serial=1):
 def assert_whole_preview_transport(response, expected_png, scope_data=None):
     expected_body = expected_png if scope_data is None else b"".join((
         expected_png, scope_data.histogram, scope_data.waveform))
-    assert response.headers["content-type"] == "application/vnd.genzoroom.raw-preview-v1"
+    assert response.headers["content-type"] == "application/vnd.genzoroom.raw-preview-v2"
     assert response.headers["x-raw-png-bytes"] == str(len(expected_png))
     assert response.headers["content-length"] == str(len(expected_body))
     assert response.content == expected_body

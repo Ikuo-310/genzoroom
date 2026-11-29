@@ -794,7 +794,8 @@ def test_point_color_history_dispatch_uses_existing_mutation_recovery(tmp_path, 
     asyncio.run(run())
 
 
-_WAVEFORM_FIXTURE = bytes((index * 37 + 11) % 256 for index in range(module.WAVEFORM_BYTES))
+_WAVEFORM_FIXTURE = bytes((index * 37 + 11 + (index // 16_384) * 53) % 256
+                          for index in range(module.WAVEFORM_BYTES))
 
 
 def image_result(photo=1, data=None, w=16, h=12):
@@ -899,7 +900,7 @@ class RawProcess(FakeProcess):
         if message["method"] == "tools/list":
             def preview_tool(properties):
                 return {"name": "render_preview", "_meta": {"genzoroom.histogramContract": 1,
-                            "genzoroom.waveformContract": 1},
+                            "genzoroom.waveformContract": 2},
                         "inputSchema": {"properties": properties}}
             if self.sharpen_preview_supported:
                 return reply(self.stdout, message, {"tools": [preview_tool({
@@ -1312,7 +1313,7 @@ async def create(tmp_path, *, timeouts=QUICK, adaptive=False, point_color_range=
     exe.with_suffix('.genzoroom.json').write_text(json.dumps({
         **{key: MANAGED[key] for key in ('version', 'commit', 'patches')},
         'binarySha256': hashlib.sha256(b'fake').hexdigest(),
-        'wholeFrameContract': 1, 'histogramContract': 1, 'waveformContract': 1,
+        'wholeFrameContract': 1, 'histogramContract': 1, 'waveformContract': 2,
         **{key: 1 for key in ('cropEditContract', 'beforeAfterContract', 'draftContract', 'regionContract')
            if MANAGED.get(key) == 1},
         **({'geometryDescriptorContract': MANAGED['geometryDescriptorContract']}
@@ -1368,6 +1369,7 @@ def test_import_edit_readback_restore_preview_and_capacity(tmp_path):
             assert len(frame.scope_data.histogram) == module.HISTOGRAM_BYTES
             assert len(frame.scope_data.waveform) == module.WAVEFORM_BYTES
             assert frame.scope_data.waveform == _WAVEFORM_FIXTURE
+            assert frame.scope_data.waveform[49_152:] == _WAVEFORM_FIXTURE[49_152:]
             assert int.from_bytes(frame.scope_data.histogram[30 * 4:31 * 4], "little") == 192
             assert int.from_bytes(frame.scope_data.histogram[-4:], "little") == 192
             assert frame.handle == handle and frame.revision == restored.revision
@@ -2573,8 +2575,9 @@ def test_image_validation_cancel_is_owned_and_next_preview_waits(tmp_path, monke
 
 @pytest.mark.parametrize("invalid", ["base64", "mime", "metadata", "missing", "multiple", "id", "dimensions",
                                    "histogram_missing", "histogram_bins", "histogram_negative", "histogram_float",
-                                   "histogram_overflow", "waveform_missing", "waveform_prefix", "waveform_length",
-                                   "waveform_padding", "waveform_non_ascii", "waveform_character", "waveform_whitespace",
+                                   "histogram_overflow", "waveform_missing", "waveform_extra", "waveform_prefix",
+                                   "waveform_v1_prefix", "waveform_length", "waveform_legacy_length",
+                                   "waveform_padding", "waveform_noncanonical", "waveform_non_ascii", "waveform_character", "waveform_whitespace",
                                    "waveform_type", "waveform_text_type", "waveform_order",
                                    "truncated", "crc", "trailing", "huge", "structured"])
 def test_png_response_validation(invalid):
@@ -2593,9 +2596,17 @@ def test_png_response_validation(invalid):
     elif invalid == "huge": image["data"] = "a" * (module.MAX_BASE64_CHARS + 1)
     elif invalid == "structured": result["structuredContent"] = {}
     elif invalid == "waveform_missing": result["content"].pop()
+    elif invalid == "waveform_extra": result["content"].append(result["content"][2].copy())
     elif invalid == "waveform_prefix": result["content"][2]["text"] = "wrong:" + result["content"][2]["text"].split(":", 1)[1]
+    elif invalid == "waveform_v1_prefix":
+        result["content"][2]["text"] = "genzoroom-waveform-v1:" + result["content"][2]["text"].split(":", 1)[1]
     elif invalid == "waveform_length": result["content"][2]["text"] = result["content"][2]["text"][:-4]
-    elif invalid == "waveform_padding": result["content"][2]["text"] = result["content"][2]["text"][:-1] + "="
+    elif invalid == "waveform_legacy_length":
+        result["content"][2]["text"] = module.WAVEFORM_PREFIX + base64.b64encode(bytes(49_152)).decode("ascii")
+    elif invalid == "waveform_padding": result["content"][2]["text"] = result["content"][2]["text"][:-2] + "=A"
+    elif invalid == "waveform_noncanonical":
+        encoded = base64.b64encode(bytes(module.WAVEFORM_BYTES)).decode("ascii")
+        result["content"][2]["text"] = module.WAVEFORM_PREFIX + encoded[:-3] + "B=="
     elif invalid == "waveform_non_ascii": result["content"][2]["text"] = result["content"][2]["text"][:-1] + "é"
     elif invalid == "waveform_character": result["content"][2]["text"] = result["content"][2]["text"][:-1] + "!"
     elif invalid == "waveform_whitespace": result["content"][2]["text"] = result["content"][2]["text"][:-1] + " "

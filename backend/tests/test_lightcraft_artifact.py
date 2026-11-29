@@ -5,7 +5,7 @@ import threading
 
 import pytest
 
-from lightcraft_artifact import ENGINE_VERSION, MANAGED, resolve_managed_executable, verified_artifact
+from lightcraft_artifact import ENGINE_VERSION, MANAGED, managed_manifest, resolve_managed_executable, verified_artifact
 from tests.test_lightcraft_runtime import make_manager
 from tests.test_lightcraft_mcp import until
 
@@ -22,7 +22,7 @@ def write_receipt(executable, **changes):
              **({'pointColorRangeContract': 1} if MANAGED.get('pointColorRangeContract') == 1 else {}),
              **({'sharpenPreviewContract': 1} if MANAGED.get('sharpenPreviewContract') == 1 else {}),
              **({'headlessResidentContract': 1} if MANAGED.get('headlessResidentContract') == 1 else {}),
-             'histogramContract': 1, 'waveformContract': 1, **changes}
+             'histogramContract': 1, 'waveformContract': 2, **changes}
     executable.with_suffix('.genzoroom.json').write_text(json.dumps(value), encoding='utf-8')
     return digest
 
@@ -39,7 +39,7 @@ def write_receipt(executable, **changes):
     {'sharpenPreviewContract': True}, {'sharpenPreviewContract': 2}, {'sharpenPreviewContract': None},
     {'headlessResidentContract': True}, {'headlessResidentContract': 2}, {'headlessResidentContract': None},
     {'histogramContract': True}, {'histogramContract': 2}, {'histogramContract': None},
-    {'waveformContract': True}, {'waveformContract': 2}, {'waveformContract': None},
+    {'waveformContract': True}, {'waveformContract': 1}, {'waveformContract': 3}, {'waveformContract': None},
 ])
 def test_receipt_mismatch_never_claims_a_managed_version(tmp_path, changes):
     executable = tmp_path / 'engine.exe'
@@ -158,7 +158,7 @@ def test_runtime_attestation_belongs_only_to_the_ready_generation(tmp_path):
         await until(lambda: manager.status().state == 'ready')
         assert manager.artifact_info()['version'] == ENGINE_VERSION
         assert manager.artifact_info()['histogramContract'] == 1
-        assert manager.artifact_info()['waveformContract'] == 1
+        assert manager.artifact_info()['waveformContract'] == 2
         await manager.close()
         assert manager.artifact_info() is None
         (tmp_path / 'lightcraft-cli.genzoroom.json').write_text('{}', encoding='utf-8')
@@ -289,14 +289,18 @@ def test_unattested_process_cannot_import_or_stamp_a_recipe_tuple(tmp_path):
     asyncio.run(run())
 
 
-def test_raw_entry_rejects_artifact_without_waveform_contract(tmp_path):
+@pytest.mark.parametrize('waveform_contract', [None, 1])
+def test_raw_entry_rejects_artifact_without_or_with_legacy_waveform_contract(tmp_path, waveform_contract):
     from lightcraft_mcp import LightCraftError
     from tests.test_lightcraft_raw import create
 
     async def run():
         raw, manager, children, files = await create(tmp_path)
         try:
-            manager._artifact.pop('waveformContract')
+            if waveform_contract is None:
+                manager._artifact.pop('waveformContract')
+            else:
+                manager._artifact['waveformContract'] = waveform_contract
             with pytest.raises(LightCraftError, match='raw_unverified_artifact'):
                 await raw.open_raw('synthetic-source', files[0])
             assert not children[0].commands
@@ -304,3 +308,29 @@ def test_raw_entry_rejects_artifact_without_waveform_contract(tmp_path):
             await raw.close()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize('waveform_contract', [1, True, None])
+def test_managed_manifest_rejects_legacy_or_invalid_waveform_contract(tmp_path, monkeypatch, waveform_contract):
+    root = tmp_path / 'bundle'
+    manifest = root / 'native' / 'lightcraft' / 'manifest.json'
+    manifest.parent.mkdir(parents=True)
+    value = {**MANAGED, 'waveformContract': waveform_contract}
+    manifest.write_text(json.dumps(value), encoding='utf-8')
+    monkeypatch.setattr('lightcraft_artifact.sys._MEIPASS', str(root), raising=False)
+
+    with pytest.raises(ValueError, match='invalid managed LightCraft manifest'):
+        managed_manifest()
+
+
+def test_managed_manifest_rejects_missing_waveform_contract(tmp_path, monkeypatch):
+    root = tmp_path / 'bundle'
+    manifest = root / 'native' / 'lightcraft' / 'manifest.json'
+    manifest.parent.mkdir(parents=True)
+    value = dict(MANAGED)
+    del value['waveformContract']
+    manifest.write_text(json.dumps(value), encoding='utf-8')
+    monkeypatch.setattr('lightcraft_artifact.sys._MEIPASS', str(root), raising=False)
+
+    with pytest.raises(ValueError, match='invalid managed LightCraft manifest'):
+        managed_manifest()

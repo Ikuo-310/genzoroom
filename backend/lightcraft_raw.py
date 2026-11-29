@@ -33,9 +33,9 @@ MAX_BASE64_CHARS = 4 * ((MAX_IMAGE_BYTES + 2) // 3)
 MAX_METADATA_BYTES = 16 * 1024
 HISTOGRAM_BINS = 256
 HISTOGRAM_BYTES = (4 * HISTOGRAM_BINS + 1) * 4
-WAVEFORM_PREFIX = "genzoroom-waveform-v1:"
-WAVEFORM_BASE64_CHARS = 65_536
-WAVEFORM_BYTES = 49_152
+WAVEFORM_PREFIX = "genzoroom-waveform-v2:"
+WAVEFORM_BASE64_CHARS = 87_384
+WAVEFORM_BYTES = 65_536
 MAX_PATCH_BYTES = 64 * 1024
 MAX_SETTINGS_BYTES = 256 * 1024
 MAX_EDITS = 256
@@ -639,8 +639,9 @@ def _validate_png(result, photo_id, max_side, kind="after", before_fingerprint=N
                 raise ValueError()
             encoded_waveform = waveform_text[len(WAVEFORM_PREFIX):]
             if len(encoded_waveform) != WAVEFORM_BASE64_CHARS or not re.fullmatch(
-                    rf"[A-Za-z0-9+/]{{{WAVEFORM_BASE64_CHARS}}}", encoded_waveform):
+                    rf"[A-Za-z0-9+/]{{{WAVEFORM_BASE64_CHARS - 3}}}[AQgw]==", encoded_waveform):
                 raise ValueError()
+            # Only four second-sextet values have zero unused padding bits for this one-byte tail.
             waveform_data = base64.b64decode(encoded_waveform, validate=True)
             if len(waveform_data) != WAVEFORM_BYTES:
                 raise ValueError()
@@ -875,7 +876,7 @@ class LightCraftRawSession:
             raise LightCraftError("raw_unverified_artifact")
         if artifact.get("histogramContract") != 1:
             raise LightCraftError("raw_unverified_artifact")
-        if artifact.get("waveformContract") != 1:
+        if artifact.get("waveformContract") != 2:
             raise LightCraftError("raw_unverified_artifact")
         if self._desynchronized and not allow_desync:
             raise LightCraftError("raw_session_desynchronized")
