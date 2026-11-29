@@ -11,7 +11,8 @@ import windows_raw_api as module
 import raw_source
 from raw_source import RawSourceCache
 from tests.test_raw_source import Original
-from tests.test_lightcraft_raw import create, png
+from lightcraft_raw import _validate_png
+from tests.test_lightcraft_raw import create, image_result, png
 from tests.test_lightcraft_mcp import until
 from tests.test_windows_local import local, client, authenticate
 from lightcraft_mcp import LightCraftError
@@ -352,6 +353,21 @@ def preview_body(doc, serial=1):
     return {key: doc[key] for key in ("workspaceId", "generation", "documentToken", "revision")} | {"serial": serial}
 
 
+def assert_whole_preview_transport(response, expected_png, scope_data=None):
+    expected_body = expected_png if scope_data is None else b"".join((
+        expected_png, scope_data.histogram, scope_data.waveform))
+    assert response.headers["content-type"] == "application/vnd.genzoroom.raw-preview-v1"
+    assert response.headers["x-raw-png-bytes"] == str(len(expected_png))
+    assert response.headers["content-length"] == str(len(expected_body))
+    assert response.content == expected_body
+    assert "x-raw-histogram" not in response.headers
+    assert "x-raw-histogram-format" not in response.headers
+
+
+def expected_scope_data():
+    return _validate_png(image_result(), 1, 1024)[4]
+
+
 def test_native_before_http_identity_cache_and_after_edit_independence(local, tmp_path, monkeypatch):
     async def run():
         api, manager, children, _ = await setup(tmp_path, local, monkeypatch)
@@ -364,9 +380,8 @@ def test_native_before_http_identity_cache_and_after_edit_independence(local, tm
                 url = f'/api/raw/documents/{doc["handle"]}'
                 response = await http.post(url + "/preview", json=preview_body(doc) | {"kind": "before"})
                 assert response.status_code == 200, response.text
+                assert_whole_preview_transport(response, png(), expected_scope_data())
                 assert response.headers["x-raw-kind"] == "before"
-                assert response.headers["x-raw-histogram-format"] == "u32le-r256-g256-b256-luma256-samples-v1"
-                assert len(response.headers["x-raw-histogram"]) == 5468
                 assert response.headers["x-raw-before-key"] == key
                 assert response.headers["cache-control"] == "no-store"
                 assert api.document["revision"] == revision and api.document["recipeRevision"] == 0
@@ -378,11 +393,12 @@ def test_native_before_http_identity_cache_and_after_edit_independence(local, tm
                 assert doc["beforeKey"] == key
                 response = await http.post(url + "/preview", json=preview_body(doc, 2) | {"kind": "before"})
                 assert response.status_code == 200
+                assert_whole_preview_transport(response, png(), expected_scope_data())
                 assert response.headers["x-raw-revision"] == str(doc["revision"])
                 assert children[0].render_count == 1
                 response = await http.post(url + "/preview", json=preview_body(doc, 3))
                 assert response.status_code == 200 and response.headers["x-raw-kind"] == "after"
-                assert len(response.headers["x-raw-histogram"]) == 5468
+                assert_whole_preview_transport(response, png(), expected_scope_data())
                 assert children[0].render_count == 2
         finally:
             await api.close()
@@ -405,17 +421,16 @@ def test_actual_adapter_render_preview_and_safe_release(local, tmp_path, monkeyp
                                     "recipeStatus", "recipeRevision", "settingsFingerprint", "recipeFingerprint",
                                     "importDefaultsFingerprint",
                                     "mutationAttempts", "mutationLimit", "regenerationThreshold", "beforeKey",
-                                    "sourceWidth", "sourceHeight", "recipeRecoveryPending"}
+                                    "sourceWidth", "sourceHeight", "sourceWbMode", "recipeRecoveryPending"}
                 assert doc["recipeStatus"] == "none" and doc["recipeRevision"] == 0
                 state = await http.get(f'/api/raw/documents/{doc["handle"]}', headers={"X-Raw-Workspace": workspace})
                 assert state.json()["revision"] == doc["revision"]
                 response = await http.post(f'/api/raw/documents/{doc["handle"]}/preview', json=preview_body(doc))
                 assert response.status_code == 200, response.text
-                assert response.content == png()
+                assert_whole_preview_transport(response, png(), expected_scope_data())
                 assert children[0].render_count == 1
                 assert response.headers["x-raw-token"] == doc["documentToken"]
                 assert response.headers["x-raw-generation"] == str(doc["generation"])
-                assert response.headers["content-type"] == "image/png"
                 assert response.headers["cache-control"] == "no-store"
                 assert (await http.delete(f"/api/raw/workspaces/{workspace}")).status_code == 204
                 assert not list(cache_root.iterdir())
@@ -829,9 +844,8 @@ def test_native_release_failure_cannot_start_cache_cleanup_or_reopen(local, tmp_
 
 
 @pytest.mark.parametrize("quality", ["draft", "full"])
-def test_whole_full_frame_response_includes_fixed_histogram_header(local, tmp_path, monkeypatch, quality):
+def test_whole_full_frame_response_includes_fixed_scope_binary_body(local, tmp_path, monkeypatch, quality):
     async def run():
-        import base64
         import json
         api, manager, children, _ = await setup(tmp_path, local, monkeypatch)
         child = children[0]
@@ -846,7 +860,7 @@ def test_whole_full_frame_response_includes_fixed_histogram_header(local, tmp_pa
                     "viewGeneration": 1, "geometryId": None}
                 result = await http.post(url, json=body)
                 assert result.status_code == 200, result.text
-                assert result.content.startswith(b"\x89PNG\r\n\x1a\n")
+                assert_whole_preview_transport(result, png(), expected_scope_data())
                 assert result.headers["x-raw-quality"] == quality
                 assert result.headers["x-raw-preview-contract"] == "1"
                 assert await manager._raw_preview_supported(doc["generation"])
@@ -854,16 +868,6 @@ def test_whole_full_frame_response_includes_fixed_histogram_header(local, tmp_pa
                 assert (frame["fullWidth"], frame["fullHeight"], frame["window"]) == (16, 12, None)
                 assert len(frame["geometryId"]) == 64
                 assert child.preview_arguments[-1]["include_frame"] is True
-                assert result.headers["x-raw-histogram-format"] == "u32le-r256-g256-b256-luma256-samples-v1"
-                encoded = result.headers["x-raw-histogram"]
-                assert len(encoded) == 5468
-                payload = base64.b64decode(encoded, validate=True)
-                assert len(payload) == 4100
-                assert int.from_bytes(payload[30 * 4:31 * 4], "little") == 192
-                assert int.from_bytes(payload[(256 + 50) * 4:(256 + 51) * 4], "little") == 192
-                assert int.from_bytes(payload[(512 + 80) * 4:(512 + 81) * 4], "little") == 192
-                assert int.from_bytes(payload[(768 + 42) * 4:(768 + 43) * 4], "little") == 192
-                assert int.from_bytes(payload[-4:], "little") == 192
                 assert (await http.post(url, json=body)).status_code == 204
                 assert (await http.post(url, json=body | {"serial": 2, "revision": doc["revision"] + 1})).status_code == 409
         finally:
@@ -885,6 +889,7 @@ def test_crop_edit_uses_uncropped_native_frame_without_adaptive_contract(local, 
                     'viewGeneration': 1, 'geometryId': None}
                 response = await http.post(f'/api/raw/documents/{doc["handle"]}/preview', json=body)
                 assert response.status_code == 200, response.text
+                assert_whole_preview_transport(response, png())
                 assert response.headers['x-raw-quality'] == 'full'
                 assert response.headers['x-raw-crop-edit-contract'] == '1'
                 from raw_geometry import geometry_state

@@ -82,6 +82,11 @@ def test_public_region_plan_render_and_common_worker(local, tmp_path, monkeypatc
                     assert response.status_code == 200, response.text
                     meta = response.json() if operation == 'plan' else json.loads(response.headers['x-raw-region'])
                     assert meta['geometryId'] == geometry and meta['identity']['documentToken'] == 'e'*32
+                    if operation == 'render':
+                        assert response.headers['content-type'] == 'image/png'
+                        assert 'x-raw-png-bytes' not in response.headers
+                        assert 'x-raw-histogram' not in response.headers
+                        assert 'x-raw-histogram-format' not in response.headers
                     assert not api._image_leases
                 child.gate = asyncio.Event(); child.render_started.clear()
                 region = asyncio.create_task(http.post(url + '/region', json=body(api, geometry, view=2)))

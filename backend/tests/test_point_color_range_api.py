@@ -20,6 +20,27 @@ from tests.test_raw_controls import identity
 from tests.test_raw_region_delivery import body as region_body
 
 
+def test_point_color_range_zero_http_response_is_png_only(local, tmp_path, monkeypatch):
+    from tests.test_lightcraft_raw import png
+    from tests.test_windows_raw_api import assert_whole_preview_transport, preview_body, setup
+
+    async def run():
+        api, manager, _, _ = await setup(tmp_path, local, monkeypatch)
+        manager._session.point_color_range = True
+        try:
+            async with client(local) as http:
+                await authenticate(http, local)
+                _, doc = await open_document(http)
+                response = await http.post(f'/api/raw/documents/{doc["handle"]}/preview',
+                    json=preview_body(doc) | {'pointColorRangeIndex': 0})
+                assert response.status_code == 200, response.text
+                assert_whole_preview_transport(response, png())
+                assert response.headers['x-raw-point-color-range-index'] == '0'
+        finally:
+            await api.close()
+    asyncio.run(run())
+
+
 @pytest.mark.skipif(not os.environ.get('GENZOROOM_TEST_LIGHTCRAFT_EXE'), reason='real Native executable not requested')
 def test_point_color_range_real_native_http(local, tmp_path, monkeypatch):
     async def run():
@@ -55,10 +76,20 @@ def test_point_color_range_real_native_http(local, tmp_path, monkeypatch):
                                                | {'pointColorRangeIndex':index})
                     assert response.status_code == 200, response.text
                     assert response.headers['x-raw-point-color-range-index'] == str(index)
+                    png_bytes = int(response.headers['x-raw-png-bytes'])
+                    assert response.headers['content-type'] == 'application/vnd.genzoroom.raw-preview-v1'
                     assert response.content.startswith(b'\x89PNG\r\n\x1a\n')
+                    assert len(response.content) == png_bytes
+                    assert response.headers['content-length'] == str(png_bytes)
+                    assert 'x-raw-histogram' not in response.headers
+                    assert 'x-raw-histogram-format' not in response.headers
                 geometry = json.loads(response.headers['x-raw-frame'])['geometryId']
                 normal = await http.post(endpoint + '/preview', json=whole_target(doc, serial=3, quality='full'))
                 assert normal.status_code == 200 and 'x-raw-point-color-range-index' not in normal.headers
+                normal_png_bytes = int(normal.headers['x-raw-png-bytes'])
+                assert normal.headers['content-type'] == 'application/vnd.genzoroom.raw-preview-v1'
+                assert len(normal.content) == normal_png_bytes + 53_252
+                assert normal.headers['content-length'] == str(len(normal.content))
                 manager._session.point_color_range = False
                 unsupported = await http.post(endpoint + '/preview', json=whole_target(doc, serial=4, quality='full')
                                               | {'pointColorRangeIndex':0})
@@ -127,6 +158,9 @@ def test_point_color_range_real_native_http(local, tmp_path, monkeypatch):
                 assert updated.status_code == 200, updated.text
                 draft = await http.post(base + '/preview', json=common | {'interactionSequence':2,'pointColorRangeIndex':1})
                 assert draft.status_code == 200, (draft.text, dict(draft.headers))
+                from tests.test_lightcraft_raw import png
+                from tests.test_windows_raw_api import assert_whole_preview_transport
+                assert_whole_preview_transport(draft, png())
                 assert draft.headers['x-raw-point-color-range-index'] == '1'
                 cancelled = await http.post(base + '/cancel', json=owner | {'interactionId':interaction})
                 assert cancelled.status_code == 204
@@ -196,6 +230,7 @@ def test_full_frame_only_range_requests_supersede_older_modes(tmp_path, monkeypa
                 meta = json.loads(output['content'][1]['text'])
                 meta['pointColorRangeIndex'] = point_color_range_index
                 output['content'][1]['text'] = json.dumps(meta)
+                output['content'].pop()
             return output
 
         monkeypatch.setattr(manager, '_raw_preview', render)

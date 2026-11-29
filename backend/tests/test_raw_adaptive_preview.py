@@ -6,10 +6,11 @@ import pytest
 
 import lightcraft_raw as adapter
 from lightcraft_mcp import LightCraftError
-from tests.test_lightcraft_raw import create
+from tests.test_lightcraft_raw import create, png
 from tests.test_lightcraft_mcp import until
 from tests.test_windows_local import local, client, authenticate
-from tests.test_windows_raw_api import setup, open_document, preview_body
+from tests.test_windows_raw_api import (assert_whole_preview_transport, expected_scope_data, setup,
+                                        open_document, preview_body)
 from tests.test_raw_history_api import operation, commit_body
 from tests.raw_document_helpers import change
 import raw_recipe_store as store
@@ -97,11 +98,13 @@ def test_sharpen_overlay_preview_echoes_mode_without_settings_mutation(local, tm
                 endpoint = f'/api/raw/documents/{doc["handle"]}/preview'
                 response = await http.post(endpoint, json=target(doc, 1, quality) | {"sharpenPreview": mode})
                 assert response.status_code == 200, response.text
+                assert_whole_preview_transport(response, png())
                 assert response.headers["x-raw-kind"] == "after"
                 assert response.headers["x-raw-sharpen-preview"] == mode
                 assert child.preview_arguments[-1]["sharpen_preview"] == mode
                 normal = await http.post(endpoint, json=target(doc, 2, quality))
                 assert normal.status_code == 200 and "x-raw-sharpen-preview" not in normal.headers
+                assert_whole_preview_transport(normal, png(), expected_scope_data())
                 for invalid in (None, "bad", 1):
                     rejected = await http.post(endpoint, json=target(doc, 4, quality) | {"sharpenPreview": invalid})
                     assert rejected.status_code == 400
