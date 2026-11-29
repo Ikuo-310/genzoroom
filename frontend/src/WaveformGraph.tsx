@@ -120,7 +120,7 @@ export function WaveformGraph({ waveform, channels, yOnly, magnified, label }: P
       const left = 34, right = Math.max(left + 1, bounds.width - 5), top = 5, bottom = Math.max(top + 1, bounds.height - 15);
       const plotWidth = right - left, plotHeight = bottom - top;
       const ticks = magnified ? [20, 15, 10, 5, 0] : [100, 75, 50, 25, 0];
-      context.fillStyle = '#202022';
+      context.fillStyle = '#000000';
       context.fillRect(left, top, plotWidth, plotHeight);
       context.font = '9px sans-serif';
       context.textAlign = 'right';
@@ -140,6 +140,7 @@ export function WaveformGraph({ waveform, channels, yOnly, magnified, label }: P
       context.beginPath();
       context.rect(left, top, plotWidth, plotHeight);
       context.clip();
+      context.globalCompositeOperation = 'lighter';
       context.imageSmoothingEnabled = true;
       if (magnified) context.drawImage(source, 0, HEIGHT * 0.8, WIDTH, HEIGHT * 0.2, left, top, plotWidth, plotHeight);
       else context.drawImage(source, left, top, plotWidth, plotHeight);

@@ -73,6 +73,10 @@ describe('WaveformGraph canvas', () => {
   let bounds: { width: number; height: number };
   let imageWrites: Array<{ data: Uint8ClampedArray }>;
   let drawImage: ReturnType<typeof vi.fn>;
+  let fillRectStyles: string[];
+  let drawComposites: string[];
+  let strokeComposites: string[];
+  let drawEvents: string[];
 
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -80,14 +84,27 @@ describe('WaveformGraph canvas', () => {
     observedCanvas = null;
     bounds = { width: 240, height: 120 };
     imageWrites = [];
-    drawImage = vi.fn();
+    fillRectStyles = [];
+    drawComposites = [];
+    strokeComposites = [];
+    drawEvents = [];
+    let fillStyle = '';
+    let composite = 'source-over';
+    const savedState: Array<{ fillStyle: string; composite: string }> = [];
+    drawImage = vi.fn(() => { drawComposites.push(composite); drawEvents.push('drawImage'); });
     const context = {
       createImageData: (width: number, height: number) => ({ data: new Uint8ClampedArray(width * height * 4) }),
       putImageData: (image: { data: Uint8ClampedArray }) => { imageWrites.push(image); },
-      setTransform: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn(), beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(),
-      stroke: vi.fn(), fillText: vi.fn(), save: vi.fn(), rect: vi.fn(), clip: vi.fn(), restore: vi.fn(), drawImage,
+      setTransform: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn(() => fillRectStyles.push(fillStyle)), beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(),
+      stroke: vi.fn(() => strokeComposites.push(composite)), fillText: vi.fn(),
+      save: vi.fn(() => { savedState.push({ fillStyle, composite }); drawEvents.push('save'); }),
+      rect: vi.fn(), clip: vi.fn(), restore: vi.fn(() => {
+        const state = savedState.pop()!; fillStyle = state.fillStyle; composite = state.composite; drawEvents.push('restore');
+      }), drawImage,
       imageSmoothingEnabled: false,
-      fillStyle: '', strokeStyle: '', lineWidth: 1, font: '', textAlign: '', textBaseline: '',
+      get fillStyle() { return fillStyle; }, set fillStyle(value: string) { fillStyle = value; },
+      get globalCompositeOperation() { return composite; }, set globalCompositeOperation(value: string) { composite = value; drawEvents.push(value); },
+      strokeStyle: '', lineWidth: 1, font: '', textAlign: '', textBaseline: '',
     } as unknown as CanvasRenderingContext2D;
     Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', { configurable: true, value: vi.fn(() => context) });
     vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockImplementation(() => bounds as DOMRect);
@@ -119,6 +136,10 @@ describe('WaveformGraph canvas', () => {
     expect(observedCanvas?.height).toBe(240);
     expect(drawImage).toHaveBeenCalledWith(expect.any(HTMLCanvasElement), 0, 51.2, 128, 12.8, 34, 5, 201, 100);
     expect(imageWrites[0].data.every(value => value === 0)).toBe(true);
+    expect(fillRectStyles.slice(0, 2)).toEqual(['#1c1c1e', '#000000']);
+    expect(drawComposites).toEqual(['lighter', 'lighter']);
+    expect(drawEvents).toEqual(['save', 'lighter', 'drawImage', 'restore', 'save', 'lighter', 'drawImage', 'restore']);
+    expect(strokeComposites.every(value => value === 'source-over')).toBe(true);
     expect(resizeCallback).not.toBeNull();
     bounds = { width: 300, height: 160 };
     act(() => resizeCallback!([], {} as ResizeObserver));
