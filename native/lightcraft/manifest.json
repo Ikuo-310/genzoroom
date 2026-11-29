@@ -2,7 +2,7 @@
   "patches": [
     {
       "file": "patches/0001-v0.20.0-whole-frame.patch",
-      "purpose": "Expose Whole/Region rendering, Histogram metadata, headless resident lifecycle and WFM Whole Preview delivery",
+      "purpose": "Expose Whole/Region rendering, Histogram/WFM contracts and headless resident lifecycle",
       "targets": [
         "Cargo.lock",
         "crates/engine/src/cmd/develop.rs",
@@ -24,9 +24,9 @@
         "crates/pipeline/src/lib.rs",
         "crates/ui-egui/src/render.rs"
       ],
-      "sha256": "f8c016c7852d7bbe382f0a23c314ca0ee5d90674ede74f6b91763aaea1e4a274",
+      "sha256": "8edd2e6265e7a3b94327487d5956406d22af5b98a08a6315d7764328868b837d",
       "files": 19,
-      "insertions": 1626,
+      "insertions": 1630,
       "deletions": 45
     }
   ],
@@ -43,5 +43,6 @@
   "pointColorRangeContract": 1,
   "sharpenPreviewContract": 1,
   "headlessResidentContract": 1,
-  "histogramContract": 1
+  "histogramContract": 1,
+  "waveformContract": 1
 }

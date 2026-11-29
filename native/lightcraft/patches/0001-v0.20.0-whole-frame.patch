@@ -901,7 +901,7 @@ index 0000000000000000000000000000000000000000..6b3a5371dfef3a3337a7fbe2afc68414
 +  }
 +}
 diff --git a/crates/mcp/src/tests.rs b/crates/mcp/src/tests.rs
-index 7cc61a31863f15eff39e41516926d4ee4fb62f3c..b698c275e3b6446be2b9642e44393e6c34806b37 100644
+index 7cc61a31863f15eff39e41516926d4ee4fb62f3c..f4a6b98cd40be5838328ff2024712e6096026a8f 100644
 --- a/crates/mcp/src/tests.rs
 +++ b/crates/mcp/src/tests.rs
 @@ -13,6 +13,316 @@ fn server() -> Server {
@@ -1249,18 +1249,19 @@ index 7cc61a31863f15eff39e41516926d4ee4fb62f3c..b698c275e3b6446be2b9642e44393e6c
  /// The `import` helper passes the copy options through: a folder template files the copy.
  #[test]
  fn import_tool_copies_with_a_folder_template() {
-@@ -421,6 +752,10 @@ fn core_tools_have_hints_and_reject_unknown_keys() {
+@@ -421,6 +752,11 @@ fn core_tools_have_hints_and_reject_unknown_keys() {
              assert!(r["error"]["message"].as_str().unwrap().contains("misspelled"), "{r}");
          }
          let preview = tools.iter().find(|t| t["name"] == "render_preview").unwrap();
 +        assert_eq!(preview["_meta"]["genzoroom.histogramContract"], 1);
++        assert_eq!(preview["_meta"]["genzoroom.waveformContract"], 1);
 +        assert_eq!(preview["inputSchema"]["properties"]["point_color_range_index"],
 +            json!({"type":"integer","minimum":0,"maximum":7,
 +                "description":"Visualize the selected Point Color range (After only; requires Color enabled)"}));
          assert_eq!(preview["annotations"]["readOnlyHint"], true);
          assert!(preview["inputSchema"]["properties"].get("path").is_none());
          let writer = tools.iter().find(|t| t["name"] == "render_photo").unwrap();
-@@ -602,3 +937,223 @@ fn render_and_screenshot_pngs_go_through_a_private_folder() {
+@@ -602,3 +938,223 @@ fn render_and_screenshot_pngs_go_through_a_private_folder() {
          folders.push(dir);
      }
  }
@@ -1485,10 +1486,10 @@ index 7cc61a31863f15eff39e41516926d4ee4fb62f3c..b698c275e3b6446be2b9642e44393e6c
 +    assert_eq!(h.session.execute("develop.get", &json!({"id": id})).unwrap(), before);
 +}
 diff --git a/crates/mcp/src/tools.rs b/crates/mcp/src/tools.rs
-index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..891dd28f134c2a5a0660c9c2fa78fb2b7e07f61e 100644
+index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..dd81e33fa1fff3d863b83cd013848ea4022cb570 100644
 --- a/crates/mcp/src/tools.rs
 +++ b/crates/mcp/src/tools.rs
-@@ -63,12 +63,16 @@ impl ToolResult {
+@@ -63,12 +63,19 @@ impl ToolResult {
  }
  
  fn tool(name: &str, title: &str, description: &str, properties: Value, required: &[&str]) -> Value {
@@ -1501,13 +1502,16 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..891dd28f134c2a5a0660c9c2fa78fb2b
 -    })
 +    });
 +    if name == "render_preview" {
-+        definition["_meta"] = json!({"genzoroom.histogramContract": 1});
++        definition["_meta"] = json!({
++            "genzoroom.histogramContract": 1,
++            "genzoroom.waveformContract": 1
++        });
 +    }
 +    definition
  }
  
  fn ids_schema(what: &str) -> Value {
-@@ -78,7 +82,29 @@ fn ids_schema(what: &str) -> Value {
+@@ -78,7 +85,29 @@ fn ids_schema(what: &str) -> Value {
  /// The hand-written helper tools. UI tools are included only when a desktop app is attached.
  pub fn helper_tools(has_ui: bool) -> Vec<Value> {
      let photo_id = json!({"type": "integer", "description": "Photo id (default: the active photo). Makes that photo active first."});
@@ -1537,7 +1541,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..891dd28f134c2a5a0660c9c2fa78fb2b
          tool(
              "command_list",
              "List commands",
-@@ -116,10 +142,17 @@ pub fn helper_tools(has_ui: bool) -> Vec<Value> {
+@@ -116,10 +145,17 @@ pub fn helper_tools(has_ui: bool) -> Vec<Value> {
          tool(
              "render_preview",
              "Render preview",
@@ -1556,7 +1560,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..891dd28f134c2a5a0660c9c2fa78fb2b
                  "format": {"type": "string", "enum": ["png", "jpeg"], "description": "Image encoding (default png; jpeg is smaller)"},
              }),
              &[],
-@@ -219,6 +252,10 @@ pub fn helper_tools(has_ui: bool) -> Vec<Value> {
+@@ -219,6 +255,10 @@ pub fn helper_tools(has_ui: bool) -> Vec<Value> {
              json!({
                  "id": {"type": "integer", "description": "Photo id (default: the active photo); selection is unchanged"},
                  "size": {"type": "integer", "description": "Long edge in pixels (default 1024, max 4096)"},
@@ -1567,7 +1571,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..891dd28f134c2a5a0660c9c2fa78fb2b
                  "format": {"type": "string", "enum": ["png", "jpeg"], "description": "Image encoding (default png; jpeg is smaller)"},
                  "path": {"type": "string", "description": "Also save the rendered file here"}
              }),
-@@ -273,6 +310,29 @@ pub fn helper_tools(has_ui: bool) -> Vec<Value> {
+@@ -273,6 +313,29 @@ pub fn helper_tools(has_ui: bool) -> Vec<Value> {
              &[],
          ),
      ];
@@ -1597,7 +1601,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..891dd28f134c2a5a0660c9c2fa78fb2b
      if has_ui {
          v.extend([
              tool("ui_inspect", "Inspect UI", "UI state and selection (same as inspect_ui).", json!({}), &[]),
-@@ -334,6 +394,23 @@ pub fn helper_tools(has_ui: bool) -> Vec<Value> {
+@@ -334,6 +397,23 @@ pub fn helper_tools(has_ui: bool) -> Vec<Value> {
              ),
          ]);
      }
@@ -1621,7 +1625,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..891dd28f134c2a5a0660c9c2fa78fb2b
      v
  }
  
-@@ -378,6 +455,7 @@ fn annotations(name: &str, title: &str) -> Value {
+@@ -378,6 +458,7 @@ fn annotations(name: &str, title: &str) -> Value {
              | "list_commands"
              | "doc_inspect"
              | "render_preview"
@@ -1629,7 +1633,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..891dd28f134c2a5a0660c9c2fa78fb2b
              | "query_photos"
              | "list_controls"
              | "get_develop"
-@@ -539,7 +617,7 @@ fn check_save_path(b: &mut dyn Backend, args: &Value) -> Result<(), String> {
+@@ -539,7 +620,7 @@ fn check_save_path(b: &mut dyn Backend, args: &Value) -> Result<(), String> {
      }
  }
  
@@ -1638,7 +1642,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..891dd28f134c2a5a0660c9c2fa78fb2b
      if let Err(e) = check_save_path(b, args) {
          return ToolResult::error(e);
      }
-@@ -557,13 +635,44 @@ fn render_photo(b: &mut dyn Backend, args: &Value) -> ToolResult {
+@@ -557,13 +638,44 @@ fn render_photo(b: &mut dyn Backend, args: &Value) -> ToolResult {
          Err(e) => return ToolResult::error(e),
      };
      let path = tmp.file.to_string_lossy().to_string();
@@ -1685,7 +1689,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..891dd28f134c2a5a0660c9c2fa78fb2b
  }
  
  fn screenshot(b: &mut dyn Backend, args: &Value) -> ToolResult {
-@@ -609,6 +718,88 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
+@@ -609,6 +721,88 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
          return ToolResult::from(exec(b, &rest.replace('_', "."), args.clone()));
      }
      match name {
@@ -1774,7 +1778,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..891dd28f134c2a5a0660c9c2fa78fb2b
          "list_commands" | "command_list" => {
              let filter = s("filter").unwrap_or("").to_lowercase();
              let enabled_only = args.get("enabled_only").and_then(Value::as_bool).unwrap_or(false);
-@@ -632,6 +823,15 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
+@@ -632,6 +826,15 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
              Some(c) => ToolResult::from(exec(b, c, args.get("params").cloned().filter(|p| !p.is_null()).unwrap_or(json!({})))),
              None => ToolResult::error("missing `id`"),
          },
@@ -1790,7 +1794,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..891dd28f134c2a5a0660c9c2fa78fb2b
          "command_batch" => {
              let Some(steps) = args.get("steps").and_then(Value::as_array) else { return ToolResult::error("missing `steps`") };
              let stop = args.get("stop_on_error").and_then(Value::as_bool).unwrap_or(true);
-@@ -664,11 +864,15 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
+@@ -664,11 +867,15 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
          }
          "doc_inspect" => ToolResult::from(doc_inspect(b)),
          "render_preview" => {
@@ -1808,7 +1812,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..891dd28f134c2a5a0660c9c2fa78fb2b
          }
          "run_command" => match s("command") {
              Some(c) => ToolResult::from(exec(b, c, args.get("params").cloned().filter(|p| !p.is_null()).unwrap_or(json!({})))),
-@@ -759,7 +963,7 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
+@@ -759,7 +966,7 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
                  exec(b, "crop.set", obj(args, &["rect", "angle"]))
              }
          })),

@@ -37,8 +37,10 @@ def probe(binary):
                 if result.get('isError') is not False:
                     raise ValueError(f'Point Color Range operation failed: {result}')
                 return result
-            def image_meta(result):
+            def image_meta(result, expected_count):
                 content = ok(result)['content']
+                if len(content) != expected_count:
+                    raise ValueError('Point Color Range content contract mismatch')
                 image = next(item for item in content if item['type'] == 'image')
                 png = base64.b64decode(image['data'], validate=True)
                 if image['mimeType'] != 'image/png' or not png.startswith(b'\x89PNG\r\n\x1a\n'):
@@ -59,11 +61,11 @@ def probe(binary):
             command('library.select', {'ids':[1],'active':1,'mode':'replace'})
             command('develop.merge', {'settings':{'point_colors':[{'lum':0.5,'chroma':0.1,'hue':30.0},{'lum':0.6,'chroma':0.12,'hue':210.0}]}})
             settings = ok(call('get_develop', {'id':1}))['structuredContent']
-            normal = image_meta(call('render_preview', {'id':1,'max_side':64,'quality':'full','include_frame':True}))
+            normal = image_meta(call('render_preview', {'id':1,'max_side':64,'quality':'full','include_frame':True}), 3)
             if 'pointColorRangeIndex' in normal:
                 raise ValueError('normal Whole contains overlay metadata')
             for quality, index in [('draft', 0), ('full', 1)]:
-                meta = image_meta(call('render_preview', {'id':1,'max_side':64,'quality':quality,'include_frame':True,'point_color_range_index':index}))
+                meta = image_meta(call('render_preview', {'id':1,'max_side':64,'quality':quality,'include_frame':True,'point_color_range_index':index}), 2)
                 if meta.get('pointColorRangeIndex') != index or meta.get('quality') != quality or meta['frame']['geometryId'] != normal['frame']['geometryId']:
                     raise ValueError('Whole Point Color Range metadata mismatch')
             gid = normal['frame']['geometryId']
@@ -73,10 +75,10 @@ def probe(binary):
             plan = ok(region('plan', base))['structuredContent']
             target = {'kind':'after','quality':'full','geometryId':gid,'fullWidth':plan['fullWidth'],'fullHeight':plan['fullHeight'],
                       'window':{'x':0,'y':0,'w':plan['fullWidth'],'h':plan['fullHeight']}}
-            meta = image_meta(region('render', target, point_color_range_index=1))
+            meta = image_meta(region('render', target, point_color_range_index=1), 2)
             if meta.get('pointColorRangeIndex') != 1 or meta.get('geometryId') != gid or meta.get('window') != target['window']:
                 raise ValueError('Region Point Color Range metadata mismatch')
-            if 'pointColorRangeIndex' in image_meta(region('render', target)):
+            if 'pointColorRangeIndex' in image_meta(region('render', target), 2):
                 raise ValueError('normal Region contains overlay metadata')
             if region('plan', base, point_color_range_index=0).get('isError') is not True:
                 raise ValueError('Point Color Range plan accepted')

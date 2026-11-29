@@ -43,8 +43,10 @@ def probe(binary):
                         raise ValueError(f'operation failed: {result}')
                     return result
 
-                def meta(result):
+                def meta(result, expected_count):
                     content = ok(result)['content']
+                    if len(content) != expected_count:
+                        raise ValueError('sharpen preview content contract mismatch')
                     image = next(item for item in content if item['type'] == 'image')
                     if image['mimeType'] != 'image/png' or not base64.b64decode(image['data'], validate=True).startswith(b'\x89PNG\r\n\x1a\n'):
                         raise ValueError('invalid preview image')
@@ -71,7 +73,7 @@ def probe(binary):
                 args = {'id': 1, 'max_side': 64, 'include_frame': True}
                 for quality in ('draft', 'full'):
                     for mode in ('grayscale', 'detail', 'mask'):
-                        result = meta(call('render_preview', {**args, 'quality': quality, 'sharpen_preview': mode}))
+                        result = meta(call('render_preview', {**args, 'quality': quality, 'sharpen_preview': mode}), 2)
                         if result.get('kind') != 'after' or result.get('quality') != quality or result.get('sharpenPreview') != mode:
                             raise ValueError('sharpen preview response mismatch')
                 for extra in ({'sharpen_preview': 'invalid'}, {'sharpen_preview': None}, {'sharpen_preview': 1},
@@ -79,9 +81,9 @@ def probe(binary):
                               {'sharpen_preview': 'mask', 'point_color_range_index': 0}):
                     if call('render_preview', {**args, **extra}).get('isError') is not True:
                         raise ValueError(f'invalid preview accepted: {extra}')
-                normal = meta(call('render_preview', args))
-                before = meta(call('render_preview', {**args, 'before': True}))
-                point = meta(call('render_preview', {**args, 'point_color_range_index': 0}))
+                normal = meta(call('render_preview', args), 3)
+                before = meta(call('render_preview', {**args, 'before': True}), 3)
+                point = meta(call('render_preview', {**args, 'point_color_range_index': 0}), 2)
                 if normal.get('kind') != 'after' or 'sharpenPreview' in normal or before.get('kind') != 'before' or point.get('pointColorRangeIndex') != 0:
                     raise ValueError('existing preview contract mismatch')
                 if ok(call('get_develop', {'id': 1}))['structuredContent'] != settings:

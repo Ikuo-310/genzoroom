@@ -891,7 +891,8 @@ class RawProcess(FakeProcess):
     def respond(self, message):
         if message["method"] == "tools/list":
             def preview_tool(properties):
-                return {"name": "render_preview", "_meta": {"genzoroom.histogramContract": 1},
+                return {"name": "render_preview", "_meta": {"genzoroom.histogramContract": 1,
+                            "genzoroom.waveformContract": 1},
                         "inputSchema": {"properties": properties}}
             if self.sharpen_preview_supported:
                 return reply(self.stdout, message, {"tools": [preview_tool({
@@ -1294,7 +1295,7 @@ async def create(tmp_path, *, timeouts=QUICK, adaptive=False):
     exe.with_suffix('.genzoroom.json').write_text(json.dumps({
         **{key: MANAGED[key] for key in ('version', 'commit', 'patches')},
         'binarySha256': hashlib.sha256(b'fake').hexdigest(),
-        'wholeFrameContract': 1, 'histogramContract': 1,
+        'wholeFrameContract': 1, 'histogramContract': 1, 'waveformContract': 1,
         **{key: 1 for key in ('cropEditContract', 'beforeAfterContract', 'draftContract', 'regionContract')
            if MANAGED.get(key) == 1},
         **({'geometryDescriptorContract': MANAGED['geometryDescriptorContract']}

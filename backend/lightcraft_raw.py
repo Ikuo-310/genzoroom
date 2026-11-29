@@ -849,6 +849,8 @@ class LightCraftRawSession:
             raise LightCraftError("raw_unverified_artifact")
         if artifact.get("histogramContract") != 1:
             raise LightCraftError("raw_unverified_artifact")
+        if artifact.get("waveformContract") != 1:
+            raise LightCraftError("raw_unverified_artifact")
         if self._desynchronized and not allow_desync:
             raise LightCraftError("raw_session_desynchronized")
         if self._generation is None:

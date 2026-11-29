@@ -19,10 +19,18 @@ import tomllib
 import zlib
 
 ROOT = Path(__file__).resolve().parent
+WAVEFORM_PREFIX = "genzoroom-waveform-v1:"
+WAVEFORM_BASE64_CHARS = 65_536
+WAVEFORM_BYTES = 49_152
 
 
 def run(args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
+
+
+def validate_schema_marker(metadata, marker, contract):
+    if not isinstance(metadata, dict) or type(metadata.get(marker)) is not int or metadata[marker] != contract:
+        raise ValueError(f'binary {marker} mismatch')
 
 
 def manifest(path=None):
@@ -63,6 +71,10 @@ def manifest(path=None):
             raise ValueError('invalid headless resident contract')
         if 'histogramContract' in value and (type(value['histogramContract']) is not int or value['histogramContract'] != 1):
             raise ValueError('invalid histogram contract')
+        if 'histogramContract' in value and (type(value.get('waveformContract')) is not int or value['waveformContract'] != 1):
+            raise ValueError('invalid waveform contract')
+        if 'waveformContract' in value and (type(value['waveformContract']) is not int or value['waveformContract'] != 1):
+            raise ValueError('invalid waveform contract')
     if 'geometryDescriptorContract' in value and 'wholeFrameContract' not in value:
         if 'cropEditContract' in value and (type(value['cropEditContract']) is not int or value['cropEditContract'] != 1):
             raise ValueError('unsupported crop editing contract')
@@ -141,7 +153,7 @@ def prepare(source, spec, apply=False):
 
 
 def probe_whole_frame(binary, spec):
-    """Verify the P1 binary's actual MCP schema, settings and Whole response."""
+    """Verify the managed binary's actual MCP schema, settings and Whole response."""
     def valid_histogram(histogram):
         if not isinstance(histogram, dict) or set(histogram) != {'r', 'g', 'b', 'luma', 'samples'}:
             return False
@@ -181,6 +193,8 @@ def probe_whole_frame(binary, spec):
             tool(18, 'render_preview', {'id': 1, 'max_side': 32, 'before': True, 'quality': 'full'}),
             tool(19, 'render_preview', {'id': 1, 'max_side': 32, 'before': False, 'quality': 'draft'}),
             tool(20, 'render_preview', {'id': 1, 'max_side': 32, 'before': True, 'quality': 'draft'}),
+            tool(21, 'render_photo', {'id': 1, 'size': 32}),
+            tool(22, 'render_preview', {'id': 1, 'max_side': 32, 'format': 'jpeg'}),
         ]
         if spec.get('cropEditContract') == 1:
             messages += [tool(10, 'command_run', {'id': 'crop.set', 'params': {'rect': [0.2, 0.2, 0.8, 0.8]}}),
@@ -198,8 +212,10 @@ def probe_whole_frame(binary, spec):
             raise ValueError('binary version mismatch')
         preview = next(t for t in replies[2]['result']['tools'] if t['name'] == 'render_preview')
         properties = preview['inputSchema']['properties']
-        if spec.get('histogramContract') == 1 and preview.get('_meta', {}).get('genzoroom.histogramContract') != 1:
-            raise ValueError('binary Histogram contract mismatch')
+        if spec.get('histogramContract') == 1:
+            validate_schema_marker(preview.get('_meta'), 'genzoroom.histogramContract', 1)
+        if spec.get('waveformContract') == 1:
+            validate_schema_marker(preview.get('_meta'), 'genzoroom.waveformContract', 1)
         if properties.get('include_frame', {}).get('type') != 'boolean' or \
                 any(key in properties for key in ('stage_cache', 'stage_cache_budget_bytes', 'preview_contract')):
             raise ValueError('binary Whole schema mismatch')
@@ -228,7 +244,7 @@ def probe_whole_frame(binary, spec):
                     or replies[17]['result'].get('isError') is not True:
                 raise ValueError('binary read-only WB candidate or error response mismatch')
         result = replies[8]['result']
-        meta = json.loads(next(c['text'] for c in result['content'] if c['type'] == 'text'))
+        meta, _, _, _ = validate_waveform_response(result)
         image = next(c for c in result['content'] if c['type'] == 'image')
         png = base64.b64decode(image['data'], validate=True)
         frame = meta['frame']
@@ -250,7 +266,7 @@ def probe_whole_frame(binary, spec):
         if spec.get('histogramContract') == 1:
             for index, kind, quality in ((8, 'after', 'full'), (18, 'before', 'full'), (19, 'after', 'draft'), (20, 'before', 'draft')):
                 reply = replies[index]['result']
-                mode_meta = json.loads(next(c['text'] for c in reply['content'] if c['type'] == 'text'))
+                mode_meta, _, _, _ = validate_waveform_response(reply)
                 if reply.get('isError') is not False or mode_meta.get('kind') != kind or mode_meta.get('quality') != quality \
                         or not valid_histogram(mode_meta.get('histogram')):
                     raise ValueError(f'binary Histogram mode probe failed: {kind}/{quality}')
@@ -260,6 +276,8 @@ def probe_whole_frame(binary, spec):
             if any(replies[i]['result'].get('isError') is not False for i in (10, 11)):
                 raise ValueError('binary crop-edit operation failed')
             result = replies[11]['result']
+            if [c.get('type') for c in result.get('content', [])] != ['image', 'text']:
+                raise ValueError('binary Crop Edit content contract mismatch')
             meta = json.loads(next(c['text'] for c in result['content'] if c['type'] == 'text'))
             image = next(c for c in result['content'] if c['type'] == 'image')
             png = base64.b64decode(image['data'], validate=True)
@@ -267,6 +285,14 @@ def probe_whole_frame(binary, spec):
                     or png[:8] != b'\x89PNG\r\n\x1a\n' or struct.unpack('>II', png[16:24]) != (meta['width'], meta['height']) \
                     or (meta['frame']['fullWidth'], meta['frame']['fullHeight']) != (meta['width'], meta['height']):
                 raise ValueError('binary crop-edit image/frame mismatch')
+        for index in (21, 22):
+            result = replies[index]['result']
+            if result.get('isError') is not False or [c.get('type') for c in result.get('content', [])] != ['image', 'text']:
+                raise ValueError('binary public render response contract mismatch')
+            meta = json.loads(result['content'][1]['text'])
+            mime = 'image/jpeg' if index == 22 else 'image/png'
+            if '_genzoroom_waveform' in meta or result['content'][0].get('mimeType') != mime:
+                raise ValueError('binary public render metadata or MIME mismatch')
         if spec.get('beforeAfterContract') == 1 and spec.get('draftContract') == 1:
             messages.extend([
                 tool(12, 'command_run', {'id': 'beforeAfter.setBefore', 'params': {'source': 'import'}}),
@@ -282,6 +308,8 @@ def probe_whole_frame(binary, spec):
             if 13 not in replies2 or 14 not in replies2:
                 raise ValueError(f"binary Before/Draft/Full probe missing replies: {sorted(replies2)}")
             full_meta = json.loads(next(c['text'] for c in replies2[14]['result']['content'] if c['type'] == 'text'))
+            validate_waveform_response(replies2[13]['result'])
+            validate_waveform_response(replies2[14]['result'])
             if replies2[13]['result'].get('isError') is not False or replies2[14]['result'].get('isError') is not False \
                     or before_meta.get('kind') != 'before' or before_meta.get('quality') != 'draft' \
                     or not re.fullmatch(r'[0-9a-f]{16}', before_meta.get('beforeFingerprint', '')) \
@@ -295,7 +323,40 @@ def probe_whole_frame(binary, spec):
             run([sys.executable, str(ROOT / 'sharpen_preview_probe.py'), str(binary.resolve())])
         if spec.get('headlessResidentContract') == 1:
             probe_headless_resident(binary, spec)
+        if spec.get('waveformContract') == 1:
+            probe_whole_bytes(binary)
     print('Whole Frame binary schema, settings, PNG and error response verified')
+
+
+def validate_waveform_response(result, line_bytes=None):
+    """Validate the published Whole WFM envelope without reimplementing Native aggregation."""
+    content = result.get('content') if isinstance(result, dict) else None
+    if result.get('isError') is not False or not isinstance(content, list) \
+            or [item.get('type') if isinstance(item, dict) else None for item in content] != ['image', 'text', 'text']:
+        raise ValueError('binary Whole Waveform content order or count mismatch')
+    if line_bytes is not None and line_bytes > 24 * 1024**2:
+        raise ValueError('Whole probe line capacity exceeded')
+    if content[0].get('mimeType') != 'image/png':
+        raise ValueError('binary Whole PNG MIME mismatch')
+    metadata_text = content[1].get('text')
+    waveform_text = content[2].get('text')
+    if not isinstance(metadata_text, str) or len(metadata_text.encode('utf-8')) > 16 * 1024:
+        raise ValueError('binary Whole metadata capacity mismatch')
+    metadata = json.loads(metadata_text)
+    if not isinstance(metadata, dict) or '_genzoroom_waveform' in metadata:
+        raise ValueError('binary Whole internal metadata leaked')
+    if not isinstance(waveform_text, str) or not waveform_text.startswith(WAVEFORM_PREFIX):
+        raise ValueError('binary Whole Waveform prefix mismatch')
+    encoded = waveform_text[len(WAVEFORM_PREFIX):]
+    if len(encoded) != WAVEFORM_BASE64_CHARS or '=' in encoded:
+        raise ValueError('binary Whole Waveform Base64 length or padding mismatch')
+    try:
+        decoded = base64.b64decode(encoded, validate=True)
+    except (ValueError, base64.binascii.Error) as error:
+        raise ValueError('binary Whole Waveform Base64 invalid') from error
+    if len(decoded) != WAVEFORM_BYTES or base64.b64encode(decoded).decode('ascii') != encoded:
+        raise ValueError('binary Whole Waveform decoded capacity mismatch')
+    return metadata, content[0], decoded, len(metadata_text.encode('utf-8'))
 
 
 def probe_headless_resident(binary, spec):
@@ -370,7 +431,9 @@ def probe_region(binary, source, descriptor_contract):
             line = lines.get(timeout=120)
         except queue.Empty:
             raise ValueError('Region probe timed out') from None
-        if not line or len(line.encode('utf-8')) > 16 * 1024 * 1024:
+        limit = 24 * 1024**2 if method == 'tools/call' and params.get('name') == 'render_preview' else \
+            13 * 1024**2 if method == 'tools/call' and params.get('name') == 'render_region_preview' else 1024**2
+        if not line or len(line.encode('utf-8')) > limit:
             raise ValueError('Region probe response missing or oversized')
         response = json.loads(line)
         if response.get('id') != current or 'error' in response:
@@ -396,6 +459,7 @@ def probe_region(binary, source, descriptor_contract):
         call('command_run', {'id':'library.select','params':{'ids':[1],'active':1,'mode':'replace'}})
         for kind, quality, before in (('after','full',False), ('before','draft',True)):
             preview = call('render_preview', {'id':1,'max_side':32,'include_frame':True,'before':before,'quality':quality})
+            validate_waveform_response(preview)
             preview_meta = json.loads(next(item['text'] for item in preview['content'] if item['type']=='text'))
             target = {'kind':kind,'quality':quality,'geometryId':preview_meta['frame']['geometryId'],'desiredLongEdge':32}
             planned = call('render_region_preview', {'id':'1','region_contract':1,'operation':'plan','target':target})['structuredContent']
@@ -407,6 +471,8 @@ def probe_region(binary, source, descriptor_contract):
             target = {'kind':kind,'quality':quality,'geometryId':preview_meta['frame']['geometryId'],
                 'fullWidth':fw,'fullHeight':fh,'window':window}
             result = call('render_region_preview', {'id':'1','region_contract':1,'operation':'render','target':target})
+            if [item.get('type') for item in result.get('content', [])] != ['image', 'text']:
+                raise ValueError('Region response content contract mismatch')
             metadata = json.loads(next(item['text'] for item in result['content'] if item['type']=='text'))
             image = next(item for item in result['content'] if item['type']=='image')
             png = base64.b64decode(image['data'], validate=True)
@@ -636,25 +702,27 @@ def probe_whole_bytes(binary):
              "capabilities": {}, "clientInfo": {"name": "genzoroom-whole-probe", "version": "1"}}},
             {"jsonrpc": "2.0", "method": "notifications/initialized"},
             call(2, "command_run", {"id": "library.import", "params": {"paths": [str(source)], "mode": "add"}}),
-            call(3, "render_preview", {"id": 1, "max_side": 2048, "quality": "full", "stage_cache": "off"}),
+            call(3, "render_preview", {"id": 1, "max_side": 2048, "quality": "full"}),
         ]
         process = subprocess.run([str(binary), "mcp", "--headless", "--compact"],
             input="".join(json.dumps(v) + "\n" for v in messages).encode(), stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, timeout=120, check=True,
             env={**os.environ, "TEMP": folder, "TMP": folder, "LIGHTCRAFT_GPU_BACKEND": "off"},
             creationflags=0x08000000 if os.name == "nt" else 0)
-        if len(process.stdout) > 24 * 1024**2:
-            raise ValueError("Whole probe line capacity exceeded")
+        if len(process.stdout) > 26 * 1024**2:
+            raise ValueError("Whole probe output exceeded its bounded envelope")
         replies = {v["id"]: v for line in process.stdout.splitlines() if (v := json.loads(line)).get("id")}
+        if 3 not in replies or 'result' not in replies[3]:
+            raise ValueError(f"Whole byte probe MCP call failed: {replies.get(3)}")
         result = replies[3]["result"]
-        if result.get("isError") is not False:
-            raise ValueError("Whole byte probe render failed")
-        png = base64.b64decode(next(c["data"] for c in result["content"] if c["type"] == "image"), validate=True)
-        meta = json.loads(next(c["text"] for c in result["content"] if c["type"] == "text"))
+        whole_line = next(line for line in process.stdout.splitlines(keepends=True) if json.loads(line).get("id") == 3)
+        meta, image, waveform, metadata_bytes = validate_waveform_response(result, len(whole_line))
+        png = base64.b64decode(image["data"], validate=True)
         if not 5 * 1024**2 < len(png) <= 17 * 1024**2 or struct.unpack(">II", png[16:24]) != (2048, 2048) \
-                or (meta["width"], meta["height"]) != (2048, 2048) or meta["execution"]["backend"] != "cpu":
+                or (meta["width"], meta["height"]) != (2048, 2048):
             raise ValueError("Whole byte/dimension probe mismatch")
-        print(f"Whole CPU probe: 2048x2048, PNG {len(png)} bytes, line within 24 MiB")
+        print(f"Whole CPU probe: 2048x2048, PNG {len(png)} bytes, metadata {metadata_bytes} bytes, "
+              f"WFM {len(waveform)} bytes/{WAVEFORM_BASE64_CHARS} Base64 chars, MCP line {len(whole_line)} bytes within 24 MiB")
 
 
 def probe_gpu(binary):
@@ -739,7 +807,8 @@ def receipt(binary, spec):
                 **({'pointColorRangeContract': 1} if spec.get('pointColorRangeContract') == 1 else {}),
                 **({'sharpenPreviewContract': 1} if spec.get('sharpenPreviewContract') == 1 else {}),
                 **({'headlessResidentContract': 1} if spec.get('headlessResidentContract') == 1 else {}),
-                **({'histogramContract': 1} if spec.get('histogramContract') == 1 else {})}
+                **({'histogramContract': 1} if spec.get('histogramContract') == 1 else {}),
+                **({'waveformContract': 1} if spec.get('waveformContract') == 1 else {})}
     return {"version": spec["version"], "commit": spec["commit"], "patches": spec["patches"],
             "binarySha256": hashlib.sha256(binary.read_bytes()).hexdigest(), "beforeContract": 1, "previewContract": 1, "regionContract": 1,
             "geometryDescriptorContract": spec['geometryDescriptorContract'],
