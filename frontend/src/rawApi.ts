@@ -193,9 +193,9 @@ export type RawHistoryData = RawDocument & Pick<RawHistoryResult, 'history' | 'h
   recipeRevision: number; recipeFingerprint: string | null; steps: RawHistoryStep[] };
 const fingerprint = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const MAX_IMAGE_BYTES = RAW_WHOLE_MAX_BYTES;
-const RAW_PREVIEW_MIME = 'application/vnd.genzoroom.raw-preview-v1';
+const RAW_PREVIEW_MIME = 'application/vnd.genzoroom.raw-preview-v2';
 const RAW_HISTOGRAM_BYTES = 4100;
-const RAW_WAVEFORM_BYTES = 49152;
+const RAW_WAVEFORM_BYTES = 65536;
 const RAW_PREVIEW_SCOPE_BYTES = RAW_HISTOGRAM_BYTES + RAW_WAVEFORM_BYTES;
 const opaque = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
 const integer = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
@@ -938,7 +938,7 @@ export async function rawPreview(doc: RawDocument, serial: number, signal: Abort
       const histogram: RawHistogram = { r: channel(0), g: channel(1024), b: channel(2048), y: channel(3072),
         samples: view.getUint32(4096, true) };
       const waveformView = new DataView(bytes.buffer, bytes.byteOffset + scopesStart + RAW_HISTOGRAM_BYTES, RAW_WAVEFORM_BYTES);
-      const waveform = new Uint16Array(24576);
+      const waveform = new Uint16Array(RAW_WAVEFORM_BYTES / Uint16Array.BYTES_PER_ELEMENT);
       for (let index = 0; index < waveform.length; index++) waveform[index] = waveformView.getUint16(index * 2, true);
       scopeData = { histogram, waveform };
     }

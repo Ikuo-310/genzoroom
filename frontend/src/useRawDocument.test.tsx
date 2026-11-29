@@ -50,7 +50,7 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 function previewScopes(histogram: Omit<api.RawPreviewScopes['histogram'], 'samples'>, marker: number): api.RawPreviewScopes {
-  const waveform = new Uint16Array(24576); waveform[marker] = marker;
+  const waveform = new Uint16Array(32768); waveform[marker] = marker;
   return { histogram: { ...histogram, samples: marker }, waveform };
 }
 beforeEach(() => {
@@ -101,7 +101,7 @@ it('connects Region only explicitly and clears document-owned candidates on phot
   vi.mocked(api.openRawDocument).mockImplementation(async (workspaceId, assetId) => ({ workspaceId, assetId,
     handle: '2'.repeat(32), generation: 1, documentToken: 'c'.repeat(32), revision: 1 }));
   vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1,
-    scopeData: { histogram: { ...histogram, samples: 0 }, waveform: new Uint16Array(24576) },
+    scopeData: { histogram: { ...histogram, samples: 0 }, waveform: new Uint16Array(32768) },
     frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4/3,
       fullWidth: 16, fullHeight: 12, window: null } });
   vi.mocked(api.rawRegion).mockImplementation(async (_doc, target) => ({ operation: 'render',

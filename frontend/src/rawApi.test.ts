@@ -19,9 +19,12 @@ function histogramBytes(values: Record<number, number> = {}) {
   return bytes;
 }
 function waveformBytes() {
-  const bytes = new Uint8Array(49152), view = new DataView(bytes.buffer);
+  const bytes = new Uint8Array(65536), view = new DataView(bytes.buffer);
   view.setUint16(0, 1, true); view.setUint16(2, 256, true);
-  view.setUint16(((128 + 37) * 64 + 19) * 2, 513, true); view.setUint16(24575 * 2, 65535, true);
+  view.setUint16(8192 * 2, 513, true); view.setUint16((8192 + 37) * 2, 1025, true);
+  view.setUint16(16384 * 2, 2049, true); view.setUint16(24575 * 2, 32768, true);
+  view.setUint16(24576 * 2, 4097, true); view.setUint16(30000 * 2, 12345, true);
+  view.setUint16(32767 * 2, 65535, true);
   return bytes;
 }
 function response(patch: Record<string, string> = {}, bytes: Uint8Array<ArrayBuffer> = png,
@@ -29,7 +32,7 @@ function response(patch: Record<string, string> = {}, bytes: Uint8Array<ArrayBuf
   const special = patch['X-Raw-Mode'] === 'crop-edit' || patch['X-Raw-Sharpen-Preview'] !== undefined
     || patch['X-Raw-Point-Color-Range-Index'] !== undefined;
   const body = bodyOverride ?? (special ? bytes : new Uint8Array([...bytes, ...histogramBytes({ [1024]: 1 }), ...waveformBytes()]));
-  return new Response(body, { headers: { 'Content-Type': 'application/vnd.genzoroom.raw-preview-v1', 'X-Raw-Png-Bytes': String(bytes.length), 'X-Raw-Generation': '1',
+  return new Response(body, { headers: { 'Content-Type': 'application/vnd.genzoroom.raw-preview-v2', 'X-Raw-Png-Bytes': String(bytes.length), 'X-Raw-Generation': '1',
     'X-Raw-Token': doc.documentToken, 'X-Raw-Revision': '2', 'X-Raw-Serial': '3',
     'X-Raw-Epoch': '1', 'X-Raw-Sequence': '1', 'X-Raw-Width': '16', 'X-Raw-Height': '12',
     ...patch } });
@@ -116,31 +119,40 @@ it('splits a binary Whole Preview into PNG and independently decoded scopes', as
   expect(frame.scopeData?.histogram.g[4]).toBe(23);
   expect(frame.scopeData?.histogram.b[4]).toBe(31);
   expect(frame.scopeData?.histogram.y[4]).toBe(41);
-  expect(frame.scopeData?.waveform).toHaveLength(24576);
+  expect(frame.scopeData?.waveform).toHaveLength(32768);
   expect(frame.scopeData?.waveform[0]).toBe(1);
   expect(frame.scopeData?.waveform[1]).toBe(256);
-  expect(frame.scopeData?.waveform[(128 + 37) * 64 + 19]).toBe(513);
-  expect(frame.scopeData?.waveform[24575]).toBe(65535);
-  expect(frame.scopeData?.waveform.buffer.byteLength).toBe(49152);
-  expect(frame.scopeData?.histogram.r.buffer.byteLength).toBe(1024);
+  expect(frame.scopeData?.waveform[8192]).toBe(513);
+  expect(frame.scopeData?.waveform[8229]).toBe(1025);
+  expect(frame.scopeData?.waveform[16384]).toBe(2049);
+  expect(frame.scopeData?.waveform[24575]).toBe(32768);
+  expect(frame.scopeData?.waveform[24576]).toBe(4097);
+  expect(frame.scopeData?.waveform[30000]).toBe(12345);
+  expect(frame.scopeData?.waveform[32767]).toBe(65535);
+  expect(frame.scopeData?.waveform.buffer.byteLength).toBe(65536);
+  const histogramChannels = [frame.scopeData!.histogram.r, frame.scopeData!.histogram.g,
+    frame.scopeData!.histogram.b, frame.scopeData!.histogram.y];
+  expect(histogramChannels.map(channel => channel.buffer.byteLength)).toEqual([1024, 1024, 1024, 1024]);
+  expect(new Set(histogramChannels.map(channel => channel.buffer)).size).toBe(4);
 });
 it('rejects a PNG signature completed by the first Histogram byte', async () => {
   const shortPng = png.subarray(0, 7);
   const body = new Uint8Array([...shortPng, ...histogramBytes({ 0: 10 }), ...waveformBytes()]);
   const res = response({}, shortPng, body);
-  expect(res.headers.get('content-type')).toBe('application/vnd.genzoroom.raw-preview-v1');
+  expect(res.headers.get('content-type')).toBe('application/vnd.genzoroom.raw-preview-v2');
   expect(res.headers.get('x-raw-png-bytes')).toBe('7');
   expect(res.headers.get('x-raw-token')).toBe(doc.documentToken);
   expect(res.headers.get('x-raw-generation')).toBe(String(doc.generation));
   expect(res.headers.get('x-raw-revision')).toBe(String(doc.revision));
   expect(res.headers.get('x-raw-serial')).toBe('3');
-  expect(body.length).toBe(7 + 4100 + 49152);
+  expect(body.length).toBe(7 + 69636);
   expect(body.subarray(0, 8)).toEqual(png);
   vi.stubGlobal('fetch', vi.fn(async () => res));
   await expect(rawPreview(doc, 3, new AbortController().signal)).rejects.toThrow();
 });
 it.each([
-  { 'Content-Type': 'image/png' }, { 'X-Raw-Png-Bytes': '' }, { 'X-Raw-Png-Bytes': '0' },
+  { 'Content-Type': 'image/png' }, { 'Content-Type': 'application/vnd.genzoroom.raw-preview-v1' },
+  { 'X-Raw-Png-Bytes': '' }, { 'X-Raw-Png-Bytes': '0' },
   { 'X-Raw-Png-Bytes': '-1' }, { 'X-Raw-Png-Bytes': '1.5' }, { 'X-Raw-Png-Bytes': '1e2' },
   { 'X-Raw-Png-Bytes': '9007199254740992' }, { 'X-Raw-Png-Bytes': '17825793' }, { 'Content-Length': '1' },
 ] as Record<string, string>[])('rejects invalid Whole Preview MIME or PNG length %j', async headers => {
@@ -153,10 +165,12 @@ it('rejects a missing PNG length header', async () => {
   }));
   await expect(rawPreview(doc, 3, new AbortController().signal)).rejects.toThrow();
 });
-it('rejects truncated or extra Whole Preview scope bytes', async () => {
+it('rejects old-size, truncated Y plane, or extra Whole Preview scope bytes', async () => {
   const full = response();
   const allBytes = new Uint8Array(await full.arrayBuffer());
-  for (const body of [allBytes.slice(0, -1), new Uint8Array([...allBytes, 0])]) {
+  const oldThreePlaneBody = new Uint8Array([...png, ...histogramBytes(), ...new Uint8Array(49152)]);
+  const truncatedYBody = new Uint8Array([...png, ...histogramBytes(), ...waveformBytes().subarray(0, 49152 + 8192)]);
+  for (const body of [oldThreePlaneBody, truncatedYBody, allBytes.slice(0, -1), new Uint8Array([...allBytes, 0])]) {
     vi.stubGlobal('fetch', vi.fn(async () => response({}, png, body)));
     await expect(rawPreview(doc, 3, new AbortController().signal)).rejects.toThrow();
   }
@@ -310,7 +324,7 @@ it.each(['grayscale', 'detail', 'mask'] as const)('sends and verifies the sharpe
 it('rejects scope bytes on a special Whole Point Color preview', async () => {
   const target = { ...adaptiveTarget, pointColorRangeIndex: 0 };
   const headers = { ...adaptiveHeaders(), 'X-Raw-Point-Color-Range-Index': '0' };
-  vi.stubGlobal('fetch', vi.fn(async () => response(headers, png, new Uint8Array([...png, ...new Uint8Array(53252)]))));
+  vi.stubGlobal('fetch', vi.fn(async () => response(headers, png, new Uint8Array([...png, ...new Uint8Array(69636)]))));
   await expect(rawPreview(doc, 3, new AbortController().signal, 'after', target)).rejects.toThrow();
 });
 it('routes temporary curve updates through the existing adaptive Draft Preview contract', async () => {

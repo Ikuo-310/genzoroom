@@ -21,7 +21,7 @@ import { frontendLogger } from './frontendLogging';
 import './style.css';
 
 function previewScopes(histogram: Omit<rawApi.RawPreviewScopes['histogram'], 'samples'>, marker: number): rawApi.RawPreviewScopes {
-  const waveform = new Uint16Array(24576); waveform[marker] = marker;
+  const waveform = new Uint16Array(32768); waveform[marker] = marker;
   return { histogram: { ...histogram, samples: marker }, waveform };
 }
 

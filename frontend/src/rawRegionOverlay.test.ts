@@ -203,7 +203,7 @@ it('decodes an explicit Whole descriptor through the same bounded display queue 
     window: { x: 100, y: 100, w: 500, h: 400 }, validRegion: { x: 116, y: 116, w: 468, h: 368 } });
   const histogram = { r: new Uint32Array(256), g: new Uint32Array(256), b: new Uint32Array(256), y: new Uint32Array(256) };
   histogram.r[73] = 5;
-  const waveform = new Uint16Array(24576); waveform[73] = 73;
+  const waveform = new Uint16Array(32768); waveform[73] = 73;
   const request = region.item as RegionRequest;
   h.overlay.offer({ planGeneration: 1, item: { mode: 'whole', quality: 'draft', identity: request.identity,
     documentRevision: request.documentRevision, viewGeneration: request.viewGeneration, requestId: 'f'.repeat(32), maxSide: 2000 },
