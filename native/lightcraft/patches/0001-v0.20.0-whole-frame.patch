@@ -901,7 +901,7 @@ index 0000000000000000000000000000000000000000..6b3a5371dfef3a3337a7fbe2afc68414
 +  }
 +}
 diff --git a/crates/mcp/src/tests.rs b/crates/mcp/src/tests.rs
-index 7cc61a31863f15eff39e41516926d4ee4fb62f3c..5fa820b196fcc667c42df8511235a89010bdcfa2 100644
+index 7cc61a31863f15eff39e41516926d4ee4fb62f3c..b698c275e3b6446be2b9642e44393e6c34806b37 100644
 --- a/crates/mcp/src/tests.rs
 +++ b/crates/mcp/src/tests.rs
 @@ -13,6 +13,316 @@ fn server() -> Server {
@@ -1269,7 +1269,7 @@ index 7cc61a31863f15eff39e41516926d4ee4fb62f3c..5fa820b196fcc667c42df8511235a890
 +fn whole_frame_metadata_matches_png_and_legacy_render() {
 +    let mut h = Headless::demo();
 +    let id = h.session.active().unwrap().0;
-+    let legacy = call_tool(&mut h, "render_photo", &json!({"id": id, "size": 64}));
++    let legacy = call_tool(&mut h, "render_photo", &json!({"id": id, "size": 64, "_genzoroom_waveform": true}));
 +    assert!(!legacy.is_error, "{legacy:?}");
 +    assert_eq!(legacy.content.len(), 2);
 +    let legacy_meta: Value = serde_json::from_str(legacy.content[1]["text"].as_str().unwrap()).unwrap();
@@ -1485,7 +1485,7 @@ index 7cc61a31863f15eff39e41516926d4ee4fb62f3c..5fa820b196fcc667c42df8511235a890
 +    assert_eq!(h.session.execute("develop.get", &json!({"id": id})).unwrap(), before);
 +}
 diff --git a/crates/mcp/src/tools.rs b/crates/mcp/src/tools.rs
-index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..50f27c85012dbf4cf859c05044a64042bc04c303 100644
+index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..891dd28f134c2a5a0660c9c2fa78fb2b7e07f61e 100644
 --- a/crates/mcp/src/tools.rs
 +++ b/crates/mcp/src/tools.rs
 @@ -63,12 +63,16 @@ impl ToolResult {
@@ -1629,6 +1629,15 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..50f27c85012dbf4cf859c05044a64042
              | "query_photos"
              | "list_controls"
              | "get_develop"
+@@ -539,7 +617,7 @@ fn check_save_path(b: &mut dyn Backend, args: &Value) -> Result<(), String> {
+     }
+ }
+ 
+-fn render_photo(b: &mut dyn Backend, args: &Value) -> ToolResult {
++fn render_photo(b: &mut dyn Backend, args: &Value, include_waveform: bool) -> ToolResult {
+     if let Err(e) = check_save_path(b, args) {
+         return ToolResult::error(e);
+     }
 @@ -557,13 +635,44 @@ fn render_photo(b: &mut dyn Backend, args: &Value) -> ToolResult {
          Err(e) => return ToolResult::error(e),
      };
@@ -1641,7 +1650,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..50f27c85012dbf4cf859c05044a64042
 +    if let Some(crop_edit) = args.get("crop_edit") {
 +        request["crop_edit"] = crop_edit.clone();
 +    }
-+    if args.get("_genzoroom_waveform") == Some(&json!(true)) {
++    if include_waveform {
 +        request["genzoroom_waveform"] = json!(true);
 +    }
 +    for key in ["before", "quality", "point_color_range_index", "sharpen_preview"] {
@@ -1781,7 +1790,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..50f27c85012dbf4cf859c05044a64042
          "command_batch" => {
              let Some(steps) = args.get("steps").and_then(Value::as_array) else { return ToolResult::error("missing `steps`") };
              let stop = args.get("stop_on_error").and_then(Value::as_bool).unwrap_or(true);
-@@ -664,7 +864,13 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
+@@ -664,11 +864,15 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
          }
          "doc_inspect" => ToolResult::from(doc_inspect(b)),
          "render_preview" => {
@@ -1790,12 +1799,24 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..50f27c85012dbf4cf859c05044a64042
 +                return ToolResult::error("invalid sharpen_preview");
 +            }
 +            let mut a = obj(args, &["id", "format", "include_frame", "crop_edit", "before", "quality", "point_color_range_index", "sharpen_preview"]);
-+            if !b.has_ui() && args.get("format").and_then(Value::as_str).unwrap_or("png") == "png" {
-+                a["_genzoroom_waveform"] = json!(true);
-+            }
++            let include_waveform = !b.has_ui() && args.get("format").and_then(Value::as_str).unwrap_or("png") == "png";
              if let Some(m) = args.get("max_side") {
                  a["size"] = m.clone();
              }
+-            render_photo(b, &a)
++            render_photo(b, &a, include_waveform)
+         }
+         "run_command" => match s("command") {
+             Some(c) => ToolResult::from(exec(b, c, args.get("params").cloned().filter(|p| !p.is_null()).unwrap_or(json!({})))),
+@@ -759,7 +963,7 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
+                 exec(b, "crop.set", obj(args, &["rect", "angle"]))
+             }
+         })),
+-        "render_photo" => render_photo(b, args),
++        "render_photo" => render_photo(b, args, false),
+         "export" => ToolResult::from(activate(b, args).and_then(|_| {
+             exec(
+                 b,
 diff --git a/crates/mcp/src/waveform.rs b/crates/mcp/src/waveform.rs
 new file mode 100644
 index 0000000000000000000000000000000000000000..b37b5638a3393a6dd44adac650724c6293fce121
