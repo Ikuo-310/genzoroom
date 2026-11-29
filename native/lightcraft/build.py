@@ -19,9 +19,9 @@ import tomllib
 import zlib
 
 ROOT = Path(__file__).resolve().parent
-WAVEFORM_PREFIX = "genzoroom-waveform-v1:"
-WAVEFORM_BASE64_CHARS = 65_536
-WAVEFORM_BYTES = 49_152
+WAVEFORM_PREFIX = "genzoroom-waveform-v2:"
+WAVEFORM_BASE64_CHARS = 87_384
+WAVEFORM_BYTES = 65_536
 
 
 def run(args, **kwargs):
@@ -71,9 +71,9 @@ def manifest(path=None):
             raise ValueError('invalid headless resident contract')
         if 'histogramContract' in value and (type(value['histogramContract']) is not int or value['histogramContract'] != 1):
             raise ValueError('invalid histogram contract')
-        if 'histogramContract' in value and (type(value.get('waveformContract')) is not int or value['waveformContract'] != 1):
+        if 'histogramContract' in value and (type(value.get('waveformContract')) is not int or value['waveformContract'] != 2):
             raise ValueError('invalid waveform contract')
-        if 'waveformContract' in value and (type(value['waveformContract']) is not int or value['waveformContract'] != 1):
+        if 'waveformContract' in value and (type(value['waveformContract']) is not int or value['waveformContract'] != 2):
             raise ValueError('invalid waveform contract')
     if 'geometryDescriptorContract' in value and 'wholeFrameContract' not in value:
         if 'cropEditContract' in value and (type(value['cropEditContract']) is not int or value['cropEditContract'] != 1):
@@ -214,8 +214,8 @@ def probe_whole_frame(binary, spec):
         properties = preview['inputSchema']['properties']
         if spec.get('histogramContract') == 1:
             validate_schema_marker(preview.get('_meta'), 'genzoroom.histogramContract', 1)
-        if spec.get('waveformContract') == 1:
-            validate_schema_marker(preview.get('_meta'), 'genzoroom.waveformContract', 1)
+        if spec.get('waveformContract') == 2:
+            validate_schema_marker(preview.get('_meta'), 'genzoroom.waveformContract', 2)
         if properties.get('include_frame', {}).get('type') != 'boolean' or \
                 any(key in properties for key in ('stage_cache', 'stage_cache_budget_bytes', 'preview_contract')):
             raise ValueError('binary Whole schema mismatch')
@@ -323,7 +323,7 @@ def probe_whole_frame(binary, spec):
             run([sys.executable, str(ROOT / 'sharpen_preview_probe.py'), str(binary.resolve())])
         if spec.get('headlessResidentContract') == 1:
             probe_headless_resident(binary, spec)
-        if spec.get('waveformContract') == 1:
+        if spec.get('waveformContract') == 2:
             probe_whole_bytes(binary)
     print('Whole Frame binary schema, settings, PNG and error response verified')
 
@@ -348,7 +348,7 @@ def validate_waveform_response(result, line_bytes=None):
     if not isinstance(waveform_text, str) or not waveform_text.startswith(WAVEFORM_PREFIX):
         raise ValueError('binary Whole Waveform prefix mismatch')
     encoded = waveform_text[len(WAVEFORM_PREFIX):]
-    if len(encoded) != WAVEFORM_BASE64_CHARS or '=' in encoded:
+    if len(encoded) != WAVEFORM_BASE64_CHARS or not encoded.endswith('==') or '=' in encoded[:-2]:
         raise ValueError('binary Whole Waveform Base64 length or padding mismatch')
     try:
         decoded = base64.b64decode(encoded, validate=True)
@@ -808,7 +808,7 @@ def receipt(binary, spec):
                 **({'sharpenPreviewContract': 1} if spec.get('sharpenPreviewContract') == 1 else {}),
                 **({'headlessResidentContract': 1} if spec.get('headlessResidentContract') == 1 else {}),
                 **({'histogramContract': 1} if spec.get('histogramContract') == 1 else {}),
-                **({'waveformContract': 1} if spec.get('waveformContract') == 1 else {})}
+                **({'waveformContract': 2} if spec.get('waveformContract') == 2 else {})}
     return {"version": spec["version"], "commit": spec["commit"], "patches": spec["patches"],
             "binarySha256": hashlib.sha256(binary.read_bytes()).hexdigest(), "beforeContract": 1, "previewContract": 1, "regionContract": 1,
             "geometryDescriptorContract": spec['geometryDescriptorContract'],
@@ -839,6 +839,9 @@ def main():
                 if spec.get('histogramContract') == 1:
                     run(['cargo', 'test', '--release', '--locked', '-p', 'lightcraft-mcp', '--target-dir', str(target),
                          'whole_preview_reports_before_after_and_actual_quality', '--', '--test-threads=1'], cwd=args.source)
+                if spec.get('waveformContract') == 2:
+                    run(['cargo', 'test', '--release', '--locked', '-p', 'lightcraft-mcp', '--target-dir', str(target),
+                         'waveform::tests', '--', '--test-threads=1'], cwd=args.source)
                 if spec.get('cropEditContract') == 1:
                     run(['cargo', 'test', '--release', '--locked', '-p', 'lightcraft-mcp', '--target-dir', str(target),
                          'crop_edit_returns_uncropped_frame_without_changing_settings', '--', '--test-threads=1'], cwd=args.source)

@@ -24,9 +24,9 @@
         "crates/pipeline/src/lib.rs",
         "crates/ui-egui/src/render.rs"
       ],
-      "sha256": "8edd2e6265e7a3b94327487d5956406d22af5b98a08a6315d7764328868b837d",
+      "sha256": "9e067abb12715612d92b3a5d1f747dfd82660d9abc0df01a5ae073af53067f17",
       "files": 19,
-      "insertions": 1630,
+      "insertions": 1666,
       "deletions": 45
     }
   ],
@@ -44,5 +44,5 @@
   "sharpenPreviewContract": 1,
   "headlessResidentContract": 1,
   "histogramContract": 1,
-  "waveformContract": 1
+  "waveformContract": 2
 }

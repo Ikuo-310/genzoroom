@@ -901,7 +901,7 @@ index 0000000000000000000000000000000000000000..6b3a5371dfef3a3337a7fbe2afc68414
 +  }
 +}
 diff --git a/crates/mcp/src/tests.rs b/crates/mcp/src/tests.rs
-index 7cc61a31863f15eff39e41516926d4ee4fb62f3c..f4a6b98cd40be5838328ff2024712e6096026a8f 100644
+index 7cc61a31863f15eff39e41516926d4ee4fb62f3c..e80c488bdbeee041063b4e4247cd4d841085c3de 100644
 --- a/crates/mcp/src/tests.rs
 +++ b/crates/mcp/src/tests.rs
 @@ -13,6 +13,316 @@ fn server() -> Server {
@@ -1254,7 +1254,7 @@ index 7cc61a31863f15eff39e41516926d4ee4fb62f3c..f4a6b98cd40be5838328ff2024712e60
          }
          let preview = tools.iter().find(|t| t["name"] == "render_preview").unwrap();
 +        assert_eq!(preview["_meta"]["genzoroom.histogramContract"], 1);
-+        assert_eq!(preview["_meta"]["genzoroom.waveformContract"], 1);
++        assert_eq!(preview["_meta"]["genzoroom.waveformContract"], 2);
 +        assert_eq!(preview["inputSchema"]["properties"]["point_color_range_index"],
 +            json!({"type":"integer","minimum":0,"maximum":7,
 +                "description":"Visualize the selected Point Color range (After only; requires Color enabled)"}));
@@ -1353,9 +1353,9 @@ index 7cc61a31863f15eff39e41516926d4ee4fb62f3c..f4a6b98cd40be5838328ff2024712e60
 +    assert!(metadata.get("_genzoroom_waveform").is_none());
 +    assert_eq!(result.content[2]["type"], "text");
 +    let text = result.content[2]["text"].as_str().unwrap();
-+    let encoded = text.strip_prefix("genzoroom-waveform-v1:").unwrap();
-+    assert_eq!(encoded.len(), 65_536);
-+    assert!(!encoded.contains('='));
++    let encoded = text.strip_prefix("genzoroom-waveform-v2:").unwrap();
++    assert_eq!(encoded.len(), 87_384);
++    assert!(encoded.ends_with("=="));
 +    let data = crate::base64::base64_decode(encoded).unwrap();
 +    assert_eq!(data.len(), crate::waveform::PACKED_BYTES);
 +    let png = crate::base64::base64_decode(result.content[0]["data"].as_str().unwrap()).unwrap();
@@ -1486,7 +1486,7 @@ index 7cc61a31863f15eff39e41516926d4ee4fb62f3c..f4a6b98cd40be5838328ff2024712e60
 +    assert_eq!(h.session.execute("develop.get", &json!({"id": id})).unwrap(), before);
 +}
 diff --git a/crates/mcp/src/tools.rs b/crates/mcp/src/tools.rs
-index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..dd81e33fa1fff3d863b83cd013848ea4022cb570 100644
+index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..6bdc122c227e88c3e7482683da7ff9c25e5f3c15 100644
 --- a/crates/mcp/src/tools.rs
 +++ b/crates/mcp/src/tools.rs
 @@ -63,12 +63,19 @@ impl ToolResult {
@@ -1504,7 +1504,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..dd81e33fa1fff3d863b83cd013848ea4
 +    if name == "render_preview" {
 +        definition["_meta"] = json!({
 +            "genzoroom.histogramContract": 1,
-+            "genzoroom.waveformContract": 1
++            "genzoroom.waveformContract": 2
 +        });
 +    }
 +    definition
@@ -1683,7 +1683,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..dd81e33fa1fff3d863b83cd013848ea4
 +    if !result.is_error
 +        && let Some(waveform) = waveform
 +    {
-+        result.content.push(json!({"type":"text", "text":format!("genzoroom-waveform-v1:{waveform}")}));
++        result.content.push(json!({"type":"text", "text":format!("genzoroom-waveform-v2:{waveform}")}));
 +    }
 +    result
  }
@@ -1823,17 +1823,17 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..dd81e33fa1fff3d863b83cd013848ea4
                  b,
 diff --git a/crates/mcp/src/waveform.rs b/crates/mcp/src/waveform.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b37b5638a3393a6dd44adac650724c6293fce121
+index 0000000000000000000000000000000000000000..4a2ba6963155a1cbf031e6a562d840b3e8a4db6c
 --- /dev/null
 +++ b/crates/mcp/src/waveform.rs
-@@ -0,0 +1,188 @@
+@@ -0,0 +1,224 @@
 +//! Sample display-encoded RGB pixels into the shared Waveform and RGB Parade grid.
 +
 +use lightcraft_raster::Rgba8;
 +
 +pub const COLUMNS: usize = 128;
 +pub const LEVELS: usize = 64;
-+pub const PLANES: usize = 3;
++pub const PLANES: usize = 4;
 +pub const CELLS: usize = PLANES * COLUMNS * LEVELS;
 +pub const PACKED_BYTES: usize = CELLS * 2;
 +const MAX_SAMPLES: usize = 1_000_000;
@@ -1872,6 +1872,8 @@ index 0000000000000000000000000000000000000000..b37b5638a3393a6dd44adac650724c62
 +                    let level = (value >> 2) as usize;
 +                    bump(&mut result.cells, plane, column, level);
 +                }
++                let luma = (u16::from(pixel[0]) * 54 + u16::from(pixel[1]) * 183 + u16::from(pixel[2]) * 19) >> 8;
++                bump(&mut result.cells, 3, column, (luma as u8 >> 2) as usize);
 +            }
 +        }
 +
@@ -1942,7 +1944,7 @@ index 0000000000000000000000000000000000000000..b37b5638a3393a6dd44adac650724c62
 +            _ => [252, 240, 200, 255],
 +        });
 +        let waveform = Waveform::from_rgba8(&image);
-+        let regions = [(0, 42, [0, 1, 2]), (43, 84, [16, 32, 48]), (85, 127, [63, 60, 50])];
++        let regions = [(0, 42, [0, 1, 2, 0]), (43, 84, [16, 32, 48, 29]), (85, 127, [63, 60, 50, 59])];
 +
 +        for (first, last, levels) in regions {
 +            for column in first..=last {
@@ -1971,6 +1973,7 @@ index 0000000000000000000000000000000000000000..b37b5638a3393a6dd44adac650724c62
 +        let image = Rgba8::filled(2048, 2048, [255, 0, 127, 0]);
 +        let waveform = Waveform::from_rgba8(&image);
 +        assert_eq!((0..COLUMNS).map(|x| waveform.cell(0, x, 63) as usize).sum::<usize>(), 1024 * 976);
++        assert_eq!((0..COLUMNS).map(|x| waveform.cell(3, x, 15) as usize).sum::<usize>(), 1024 * 976);
 +
 +        let landscape = Rgba8::from_fn(2048, 1, |_, _| [80, 120, 200, 0]);
 +        let landscape_waveform = Waveform::from_rgba8(&landscape);
@@ -1978,6 +1981,7 @@ index 0000000000000000000000000000000000000000..b37b5638a3393a6dd44adac650724c62
 +            assert_eq!(landscape_waveform.cell(0, column, 20), 8);
 +            assert_eq!(landscape_waveform.cell(1, column, 30), 8);
 +            assert_eq!(landscape_waveform.cell(2, column, 50), 8);
++            assert_eq!(landscape_waveform.cell(3, column, 29), 8);
 +        }
 +
 +        let portrait = Rgba8::from_fn(1, 2048, |_, y| {
@@ -1991,6 +1995,28 @@ index 0000000000000000000000000000000000000000..b37b5638a3393a6dd44adac650724c62
 +            assert_eq!(portrait_waveform.cell(1, column, 50), 1024);
 +            assert_eq!(portrait_waveform.cell(2, column, 20), 1024);
 +            assert_eq!(portrait_waveform.cell(2, column, 40), 1024);
++            assert_eq!(portrait_waveform.cell(3, column, 8), 1024);
++            assert_eq!(portrait_waveform.cell(3, column, 52), 1024);
++        }
++    }
++
++    #[test]
++    fn luma_uses_the_histogram_integer_formula_and_quarter_resolution() {
++        let samples = [
++            ([0, 0, 0, 255], 0),
++            ([255, 255, 255, 0], 63),
++            ([255, 0, 0, 255], 13),
++            ([0, 255, 0, 255], 45),
++            ([0, 0, 255, 255], 4),
++            ([100, 150, 200, 255], 35),
++            ([128, 128, 128, 255], 32),
++        ];
++        let image = Rgba8::from_fn(COLUMNS, 1, |x, _| samples[x * samples.len() / COLUMNS].0);
++        let waveform = Waveform::from_rgba8(&image);
++        for column in 0..COLUMNS {
++            let expected_level = samples[column * samples.len() / COLUMNS].1;
++            assert_eq!(waveform.cell(3, column, expected_level), 1);
++            assert_eq!((0..LEVELS).map(|level| waveform.cell(3, column, level) as usize).sum::<usize>(), 1);
 +        }
 +    }
 +
@@ -1998,13 +2024,20 @@ index 0000000000000000000000000000000000000000..b37b5638a3393a6dd44adac650724c62
 +    fn binary_is_fixed_length_plane_column_level_little_endian() {
 +        let mut waveform = Waveform { cells: [0; CELLS] };
 +        waveform.cells[0] = 0x1234;
++        waveform.cells[COLUMNS * LEVELS] = 0x1112;
 +        waveform.cells[(COLUMNS + 2) * LEVELS + 3] = 0xabcd;
++        waveform.cells[2 * COLUMNS * LEVELS] = 0x5678;
++        waveform.cells[3 * COLUMNS * LEVELS] = 0x9abc;
 +        waveform.cells[CELLS - 1] = 0x9876;
 +        let bytes = waveform.packed_le();
-+        assert_eq!(bytes.len(), 49_152);
++        assert_eq!(CELLS, 32_768);
++        assert_eq!(bytes.len(), 65_536);
 +        assert_eq!(&bytes[..2], &[0x34, 0x12]);
++        assert_eq!(&bytes[16_384..16_386], &[0x12, 0x11]);
 +        assert_eq!(&bytes[((COLUMNS + 2) * LEVELS + 3) * 2..][..2], &[0xcd, 0xab]);
-+        assert_eq!(&bytes[PACKED_BYTES - 2..], &[0x76, 0x98]);
++        assert_eq!(&bytes[32_768..32_770], &[0x78, 0x56]);
++        assert_eq!(&bytes[49_152..49_154], &[0xbc, 0x9a]);
++        assert_eq!(&bytes[65_534..], &[0x76, 0x98]);
 +    }
 +
 +    #[test]
@@ -2013,6 +2046,9 @@ index 0000000000000000000000000000000000000000..b37b5638a3393a6dd44adac650724c62
 +        cells[0] = u16::MAX;
 +        bump(&mut cells, 0, 0, 0);
 +        assert_eq!(cells[0], u16::MAX);
++        cells[(3 * COLUMNS + 127) * LEVELS + 63] = u16::MAX;
++        bump(&mut cells, 3, 127, 63);
++        assert_eq!(cells[(3 * COLUMNS + 127) * LEVELS + 63], u16::MAX);
 +    }
 +}
 diff --git a/crates/pipeline/src/geometry.rs b/crates/pipeline/src/geometry.rs
