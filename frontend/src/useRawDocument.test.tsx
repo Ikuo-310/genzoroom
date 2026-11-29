@@ -1499,9 +1499,9 @@ describe('RAW document lifetime', () => {
     const scopeB = { r: new Uint32Array(256), g: new Uint32Array(256), b: new Uint32Array(256), y: new Uint32Array(256) };
     scopeA.r[21] = 4; scopeB.r[82] = 8;
     let ordinarySequence = 0;
-    vi.mocked(api.rawPreview).mockImplementation(async (_doc, sequence, _signal, kind = 'after', target) => ({
+    vi.mocked(api.rawPreview).mockImplementation(async (doc, sequence, _signal, kind = 'after', target) => ({
       blob: new Blob(['preview']), width: 16, height: 12, epoch: 1, sequence, kind,
-      scopeData: target?.sharpenPreview ? null : previewScopes(ordinarySequence++ === 0 ? scopeA : scopeB,
+      scopeData: doc.assetId === 'different-photo' || target?.sharpenPreview ? null : previewScopes(ordinarySequence++ === 0 ? scopeA : scopeB,
         ordinarySequence === 1 ? 21 : 82),
       quality: target?.quality ?? 'full',
       frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4 / 3,
@@ -1509,13 +1509,27 @@ describe('RAW document lifetime', () => {
     }));
     await render('scope-sharpen'); await flush();
     expect(current?.scopeData?.histogram.r[21]).toBe(4);
+    const pendingAck = deferred<api.RawSettings>();
+    vi.mocked(api.setRawControls).mockReturnValueOnce(pendingAck.promise);
+    act(() => { current!.changeControls({ 'light.contrast': 12 }); current!.flushControls(); });
+    await flush();
+    expect(current?.pending).toBe(true);
     act(() => current!.setSharpenPreview('detail')); await flush();
+    const beforeAckPreviewCount = vi.mocked(api.rawPreview).mock.calls.length;
+    const doc = current!.document!;
+    const acknowledged = rawSettings(doc);
+    pendingAck.resolve({ ...acknowledged, revision: doc.revision + 1, settingsFingerprint: '2'.repeat(64),
+      values: { ...acknowledged.values, 'light.contrast': 12 } });
+    await flush();
+    expect(vi.mocked(api.rawPreview).mock.calls).toHaveLength(beforeAckPreviewCount + 1);
     expect(vi.mocked(api.rawPreview).mock.calls.at(-1)?.[4]?.sharpenPreview).toBe('detail');
     expect(current?.scopeData?.histogram.r[21]).toBe(4);
     expect(current?.scopeData?.waveform[21]).toBe(21);
     act(() => current!.setSharpenPreview(null)); await flush();
     expect(current?.scopeData?.histogram.r[82]).toBe(8);
     expect(current?.scopeData?.waveform[82]).toBe(82);
+    await render('different-photo'); await flush();
+    expect(current?.scopeData).toBeUndefined();
   });
 
   it('discards an acknowledged Point Color draft through the common Workspace endpoint', async () => {

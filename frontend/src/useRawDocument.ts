@@ -31,6 +31,7 @@ type RawState = { cropSnapshot?: CropSnapshot; cropMode?: boolean; cropDisplay?:
   history?: RawHistoryResult['history']; historySteps?: RawHistoryStep[];
   historyLoading?: boolean; historyError?: string; operationError?: string; canUndo?: boolean; canRedo?: boolean; movingHistory?: boolean;
   pointColorInteracting?: boolean; pointColorInputEnabled?: boolean };
+type RetainedRawScope = { doc: RawDocument; scopeData: RawPreviewScopes };
 // Serialize ownership changes even when React unmounts during a transmitted import.
 let ownership = Promise.resolve();
 function enqueue(action: () => Promise<void>) { ownership = ownership.then(action, action).catch(() => {}); }
@@ -127,7 +128,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
   const restartWaitRef = useRef<() => Promise<void>>(async () => {});
   const renewalLockedRef = useRef<() => boolean>(() => false);
   const notifyRef = useRef<() => void>(() => {});
-  const viewRef = useRef<(view?: RawView, retainedScopeData?: RawPreviewScopes) => void>(() => {});
+  const viewRef = useRef<(view?: RawView, retainedScopeData?: RetainedRawScope) => void>(() => {});
   const invalidateBeforeRef = useRef<() => void>(() => {});
   const resyncPreviewRef = useRef<() => void>(() => {});
   const suspendDisplayRef = useRef<() => void>(() => {});
@@ -138,7 +139,9 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
     if (current?.assetId === next?.assetId && current?.index === next?.index) return;
     pointColorRangeRef.current = next;
     setPointColorRange(next);
-    viewRef.current(undefined, state?.assetId === assetId ? state.scopeData : undefined);
+    const retainedScope = state?.assetId === assetId && state.document && state.imageToken === state.document.documentToken
+      && state.scopeData ? { doc: state.document, scopeData: state.scopeData } : undefined;
+    viewRef.current(undefined, retainedScope);
   };
   const [cropPresentation,setCropPresentation]=useState<CropPresentation|null>(null);
   const [straightenTool,setStraightenTool]=useState(false);
@@ -196,7 +199,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
     // Scope-only-excluding previews carry the displayed photo's adopted Scope with their bitmap.
     let displayPending: { doc: RawDocument; valid: () => boolean; generation: number; quality: 'draft' | 'full'; geometryId: string | null;
       side: number; mode: 'whole' | 'crop-edit'; pointColorRangeIndex?: number; sharpenPreview?: 'grayscale' | 'detail' | 'mask';
-      retainedScopeData?: RawPreviewScopes } | undefined;
+      retainedScopeData?: RetainedRawScope } | undefined;
     let transmitted: { doc: RawDocument; serial: number; cancelled: boolean } | undefined;
     let displayTargetKey: string | undefined;
     let revisionResyncs = 0;
@@ -437,7 +440,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
     suspendDisplayRef.current = invalidateDisplay;
     const renderPreview = async (doc: RawDocument, quality: 'draft' | 'full', geometryId: string | null, maxSide: number,
       valid = current, mode: 'whole' | 'crop-edit' = 'whole', pointColorRangeIndex?: number,
-      sharpenPreview?: 'grayscale' | 'detail' | 'mask', retainedScopeData?: RawPreviewScopes) => {
+      sharpenPreview?: 'grayscale' | 'detail' | 'mask', retainedScopeData?: RetainedRawScope) => {
       if (!valid()) return;
       let candidate: string | undefined;
       const metrics = editor?.metrics, ackAt = metrics?.ackAt;
@@ -459,7 +462,14 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
         // Recheck engine identity after decode, before publishing a native result.
         await readRawDocument(doc, controller.signal);
         if (!valid()) return;
-        const priorScopeData = retainedScopeData ?? wholeSurfaces.current.after?.scopeData;
+        const matchesScopeDocument = (source: RawDocument) => source.assetId === doc.assetId
+          && source.workspaceId === doc.workspaceId && source.handle === doc.handle
+          && source.generation === doc.generation && source.documentToken === doc.documentToken;
+        // A settings revision can change while the displayed pixels remain the scope source for a special overlay.
+        const retainedSurface = wholeSurfaces.current.after;
+        const priorScopeData = retainedScopeData && matchesScopeDocument(retainedScopeData.doc)
+          ? retainedScopeData.scopeData
+          : retainedSurface && matchesScopeDocument(retainedSurface.doc) ? retainedSurface.scopeData : undefined;
         revoke();
         if (curvePresentation.current.url) urls.release(curvePresentation.current.url);
         curvePresentation.current.url = undefined;
@@ -558,7 +568,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
       });
     };
     resyncPreviewRef.current = () => resyncPreview();
-    const displayPreview = (doc: RawDocument, valid = current, retainedScopeData?: RawPreviewScopes) => {
+    const displayPreview = (doc: RawDocument, valid = current, retainedScopeData?: RetainedRawScope) => {
       if (!current() || !valid() || saver?.mixerInteracting || curvePresentation.current.active) return;
       // Rect/angle do not change crop-edit pixels. Keep the paired bitmap and give
       // input/readback priority; request one official Full at the settled boundary.
@@ -1648,10 +1658,9 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
     sharpenPreviewRef.current = mode;
     sharpenPreviewRestoringRef.current = mode === null;
     rangePausedRef.current = mode !== null || beforeRequested || !!visible?.cropMode || pickModeOwnsViewer();
-    wholeSurfaces.current.after = undefined;
     overlayRef.current?.clear();
     if (visible?.url) setState(previous => previous ? { ...previous, url: undefined, width: undefined, height: undefined } : previous);
-    viewRef.current(undefined, visible?.scopeData);
+    viewRef.current();
   };
   useEffect(() => {
     if (sharpenPreviewRef.current !== null && (beforeRequested || visible?.cropMode)) setSharpenPreview(null);
