@@ -2558,3 +2558,43 @@ P1-A／B（`52e30c8`）はLightCraft v0.20.0の既存`Rendered.histogram`を`his
 旧Recipe単体保存経路をFrontend（`a153403`）とBackend（`61a016c`）から撤去し、History経由を唯一のRAW編集保存経路とした。製品コードは260行純減、テストコードは461行純減、合計721行純減。MixerのPreview送信時`mixerInteracting`判定は、Mixer所有開始直後の予約済み通常Previewを抑止する独立した経路があるため維持した。CropテストはHistogram応答を含む5要素戻り値に追随（`acd8990`）。
 
 検証結果は工程別記録を参照し、別コード状態の件数は合算しない。Windows Desktop実機確認はユーザー実施済み。実Native Region試験とDocker関連回帰テストは成功。Dockerコンテナ上の実行確認は未実施。SQLite Smoke Testの既存失敗はP1対象外。旧Recipe保存エラーコードの表示分岐は今回範囲外として残る。
+
+## P2：Waveform／RGB Parade実装完了（2026-11-29）
+
+P2はLightCraft v0.20.0と固定upstream `192ff72923c39e6623f2c7ff67ab3a119deb8071`を維持し、既存Whole Previewに必要なNative集計、MCP／Backend／HTTP転送、Frontend採用・描画を接続した。GenzoRoomの責務はImmichから写真を取得し、LightCraftへ渡し、編集パラメーターとRecipe／Historyを管理し、Previewを表示し、Exportを要求して結果をImmichへ登録する現像ワークスペースの橋渡しである。RAW現像アルゴリズムやLightCraft／Immich内部の性能・リソース管理は各製品の責務であり、今回のNative追加はScope表示用の集計と契約に限る。
+
+### 確定したデータ契約
+
+Nativeは現像済みRGBA8を同じWhole render内で一度走査する。サンプル上限1,000,000、各軸最大1024、中央寄せの整数格子でsampleし、128列×64階調のR/G/B/Y 4 planeへu16 saturating countを格納する。幅128未満では最近傍対応で128列に展開する。Yは`(54R + 183G + 19B) >> 8`の整数演算後に64階調へ量子化する。固定binaryはLittle-endian 65,536 bytes。2回目の現像、再デコード、画像全体の追加コピーは行わない。
+
+通常headless PNG Whole `render_preview`のみMCP第三contentを持ち、接頭辞は`genzoroom-waveform-v2:`、Base64長は87,384文字。特殊Wholeは従来どおり2 contentでScopeなし。Backend HTTP MIMEは`application/vnd.genzoroom.raw-preview-v2`。通常bodyはPNG＋Histogram 4,100 bytes＋Waveform 65,536 bytes、Scope合計69,636 bytes。特殊WholeはPNGのみ。Region、JPEG、公開`render_photo`、Screenshot等へWaveform集計を波及させない。HistogramはNative既存契約1を維持し、Waveform契約は2。
+
+### Frontend表示・同期
+
+画像、Histogram、Waveformは同じ採用Previewの一体結果として保持する。Before／BackslashはViewerと同じ公開可能なBefore frameを選び、RegionはViewerと同じ側・geometryのWhole Surfaceを選択する。Curve／Targeted Curve、Mixer、Point Color Draftは対応Scopeを採用し、Cancelではbaseline画像とScopeを直接復元する。Crop／Sharpen／Point Color範囲表示は同じ文書・After側の最新通常Scopeを保持し、RawStateとWhole Surfaceに同じ値を反映する。Scope選択でPreview通信は追加しない。
+
+WaveformはRGB重畳／Y Only、RGB ParadeはRGB 3区画を表示する。RGB／Y Only状態を共有し、Waveform／ParadeのNormal／×5 MAG状態も共有する。Histogram Expandedは独立。Waveform表示は列密度補正、98 percentile、glow補正、黒いplot背景、波形画像だけの加算合成を使う。MAG切替では密度Canvasを再利用し、座標描画のみ更新する。Histogramは黒背景と固定ピクセルの軸ラベル余白を使用する。既存JPEG Histogramは別のFrontend経路で維持する。
+
+### 工程別検証・実機確認
+
+以下は工程ごとに異なるコード状態での結果であり、テスト件数を合算していない。成功済みテストは、後続変更が対象コードを変えない限り再実行していない。
+
+- **P2-A1 Native集計:** 列・plane・階調・狭幅／極端寸法・飽和・LE packのfocused unit testsが成功。後続Findingでは狭幅列と2048×1／1×2048の実集計を追加確認した。
+- **P2-A2 Native接続:** 通常headless PNG Wholeの3 content、特殊Whole／公開tool／JPEGの2 content、内部指定と公開JSON引数の分離に関する関連focused testsが成功。
+- **P2-A3 Native artifact:** schema marker、manifest／receipt整合、正式patch適用、build、実Nativeの通常／特殊応答と最大付近の応答検証が成功。後続RGBY契約更新時はartifactを再生成し、RGBY応答・契約2も実検証した。
+- **P2-B1／B2 Backend:** Native応答の形・固定長・通常／特殊／Region境界、非ゼロWaveform binaryの保持、HTTP連続body契約に関するfocused Backend testsが成功。B1本体のBackend関連189件はその工程のコード状態で成功し、後続修正の件数と足し合わせていない。B1 Findingの2件はtest fixture／binary保持の対象に限定して補完した。
+- **P2-C1 Frontend受信:** MIME、長さ、PNG境界、Scope復号のfocused testsが成功。C1で成功済みの286件はその工程の結果であり、後続工程の件数へ加算していない。PNG signatureが分離PNG bytesだけを参照するFindingの回帰testも成功。
+- **P2-C2 Scope同期:** 通常／Before／Region／操作Draft／特殊表示／Cancel復元の関連Frontend testsとTypeScript checkが工程ごとに成功。C2で成功済みの573件は別工程の履歴値として維持し、後続finding testとの合算はしていない。Point Color Resume／CancelのScope regression、F1〜F3の選択・復元testsも修正工程で確認した。
+- **P2-C2.5-A Native:** Luma追加を含むRGBY 4 planeの集計・固定artifactに関する関連Native testsとartifact checksが工程内で成功。
+- **P2-C2.5-B Backend／C2.5-C Frontend:** RGBY転送契約、受信境界、復号の各関連focused testsがそれぞれの工程で成功。
+- **P2-C3／C4描画・UI:** Waveform／RGB Parade描画、表示切替、操作に関するfocused testsとTypeScript checksが各工程で成功。P2-C3-F1およびHistogram背景／余白修正後の表示をユーザーがWindows Desktopで確認した。
+- **P2-D／E完了監査:** 累積差分と呼び出し境界の静的監査を主体とし、具体的なFindingに限ってfocused tests、TypeScript／Python構文、正式artifact検証を行った。全件suiteを一律に再実行せず、性能ベンチマークも実施していない。F2〜F5の修正後は各対象focused checksで確認し、CommitごとにGitHub差分レビューPASS。F1はローカルartifact配置のみでresolver、receipt、manifest、artifact gateを照合した。
+- **Windows Desktop:** ユーザーがRGB Waveform、Y Only、Normal／×5 MAG、RGB Paradeおよび最終表示を確認した。古い`GENZOROOM_LIGHTCRAFT_EXE`の明示指定を解除後、LightCraftが正常に利用可能となったこともユーザー確認済み。Docker実環境での動作確認は行っていない。Exportの実行およびImmich登録を今回のScope実装検証として実施したとは記録しない。
+
+### 完了監査F1〜F5とartifact
+
+完了監査で確認したF2は設定ACK待ちSharpen PreviewのScope保持、F3はMAG切替時のdensity image再生成、F4は特殊WholeのHistogram不要pack、F5はMCP組立時のBase64中間コピーだった。各原因と修正、focused確認は[Scope統合研究記録](research/lightcraft/SCOPE_INTEGRATION.md)に詳述する。CommitはF2 `020ae6e9d33bb3f94720b1437a19e7801385492b`、F3 `b41f15cbc2937a6b1d005edad7a7d14bc8acff4a`、F4 `f62d14df3e7a7446812ed95b669f92c7306dcc10`、F5 `787931284588ce01aa1ac5497d6500b35f6db629`。F1はF5の正式EXEとreceiptを既存resolver最高優先の`.tmp/lightcraft-0.20.0-p3/target-p1a-histogram/release/`へ対で配置し、製品コード変更・Commitなし。
+
+最終managed patchは19ファイル、追加1,663行・削除45行、SHA-256 `2f7e4521af527e2e0132470116a9bb23aadb81a63d1f6f4f3a7a7d715f262150`。固定upstreamへの適用に成功した。正式Native EXE SHA-256は`71d25c63546c5d89e2f6efab33431abf6bdceea0a6f31434f98d63345d6608eb`。EXE／receipt／manifestと契約1／2、resolver gateが一致した。ChromaForge参照用commit `fd826150273fd0147389038fe69433e03a1e6978`を参考資料として調査したが、実装記録上、直接移植・翻案コードはない。ChromaForge checkoutはGenzoRoomのpatch生成元ではないため、ChromaForge由来コードの配布表示は不要と判定した。
+
+P2機能は完了し、P3 Vectorscopeは未実装である。性能値は測定しておらず、Docker実機・Export／Immich登録の実行確認も本記録では主張しない。

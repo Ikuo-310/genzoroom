@@ -9,6 +9,7 @@ Internal changes are omitted unless they affect users.
 ### Added
 
 - Windows Desktop displays a LightCraft Histogram for RAW and supported non-RAW photos, synchronized with development Previews and Before/After viewing.
+- Windows Desktop adds Waveform and RGB Parade scopes for LightCraft previews, with RGB or Y Only Waveform display and shared Normal / ×5 shadow magnification.
 
 ### Fixed
 
@@ -18,6 +19,7 @@ Internal changes are omitted unless they affect users.
 ### Changed
 
 - Windows Desktop RAW edits now use History as the single save path.
+- Histogram uses a black plot background and an expanded plotting area with closer axis labels. Scope data remains aligned with the displayed Preview during temporary special previews and is restored with the corresponding baseline when an operation is cancelled.
 
 ### Fixed
 

@@ -1,6 +1,8 @@
 # Windows版スコープ統合調査（P0）
 
-調査日：2026-11-28（Asia/Tokyo）。GenzoRoom `main`、調査基準HEAD `340ce55a5778704c5fed9166b5f3bd87817962ae`。§1〜§12はP0事前調査時点の記録であり、当時の未接続・未確定という記述を現行仕様として扱わない。現行仕様と完了結果は§13.1に記録する。P2は未実装である。
+> **履歴資料。** 本文のP0調査・初期案と§13.2〜§13.9の設計候補は各工程当時の記録であり、現行仕様ではない箇所がある。確定済みのP2実装、完了監査、artifactおよびライセンスの最終記録は末尾の「P2実装完了・完了監査記録」を正とする。
+
+調査日：2026-11-28（Asia/Tokyo）。GenzoRoom `main`、調査基準HEAD `340ce55a5778704c5fed9166b5f3bd87817962ae`。この表紙と§1〜§12はP0事前調査時点の記録であり、当時の未接続・未確定という記述を現行仕様として扱わない。§13.1はP1完了時点、§13.2以降はP2の設計・工程履歴。最終P2仕様と監査結果は§14を参照する。
 
 ## 証拠区分
 
@@ -131,7 +133,7 @@ Waveformの集計は各列でサンプルされたpixelのLuma/R/G/Bを階調64�
 
 現行ChromaForgeはRasterにCoverage mask・Chroma追加、GPU bufferにscope/wave各plane、eguiに表示機能を含む。GenzoRoomが使うLightCraft v0.20.0にはこれらのスコープ計算は存在しない。構造を参考に小規模演算を選択的に実装できる。Rust egui、Catalog／develop pipeline、一般UI、Cache／Renderer全体は取り込まない。
 
-**ライセンス判断。** ChromaForgeの固定commitはMITまたはGPL-3.0-or-laterを掲げる。`NOTICE`はfork由来コード等を記録し、対象のRaster Histogram／scope、対象WGSL、scope描画部分に対する別条件の記載は確認できなかった。LightCraft v0.20.0は`MIT OR Apache-2.0`。GenzoRoomはAGPL-3.0-onlyで配布時にthird-party noticeを生成する。対象scope演算を使う場合、MIT許諾・著作権表示を保持し、コード由来とcommitをthird-party attributionへ記載する方針が適合する。これは対象ファイルとNOTICEを読んだP0判断であり、正式な法律意見ではない。第三者由来コード・LICENSE表示は実装対象を確定した時点で再確認する。
+**P0時点のライセンス判断（履歴）。** ChromaForgeの固定commitはMITまたはGPL-3.0-or-laterを掲げる。`NOTICE`はfork由来コード等を記録し、対象のRaster Histogram／scope、対象WGSL、scope描画部分に対する別条件の記載は確認できなかった。後続P2実装でのコード由来の最終判断は§14.5に記録する。
 
 | 根拠 | リンク |
 |---|---|
@@ -243,6 +245,8 @@ P0では実施していない。実装時には変更境界に絞る。
 この節以降へP1／P2の実装、仕様決定、監査を時系列で追記する。P0本文・commit境界・調査対象SHAは履歴資料として維持する。
 
 ### 13.1 P1 — 実装・完了記録（2026-11-28）
+
+> P1完了時点の仕様スナップショット。ここに記録した`X-Raw-Histogram` HTTP header契約はP2-B2で廃止済み。現行Whole HTTP契約は§14.2を参照する。
 
 **現行仕様・確認済みの事実。** LightCraft v0.20.0 / `192ff72923c39e6623f2c7ff67ab3a119deb8071`の通常Whole Previewが生成する`Rendered.histogram`を再利用する。RAW／非RAW、Before／After、Draft／Fullの応答にRGB／Luma各256 binsとサンプル数を含める。Nativeは`histogramContract: 1`で公開し、Backendはbin合計とsamplesの一致を再検証せず、転送形式の基本検証を行う。
 
@@ -392,6 +396,54 @@ ChromaForgeではplaneごとに列総数 `T[c]` と非空列の平均 `M` を求
 
 ### 13.9 仕様確定事項と未確認事項
 
-**ユーザーと確定する項目。** Waveform／Paradeの初期scale、Linear／Logarithmicの提供と切替UI、RGB個別表示・強調調整の要否、色・グリッド・ラベルの仕上げ、選択とscaleをセッションや再起動を越えて保存するか、専用ショートカットを設けるか。C3／C4の着手前に該当仕様を確定する。P2-0の式と色は評価用の候補。Luma WaveformやHDR専用表示が必要になれば集計・色空間・転送の仕様を別途評価する。
+**P2-0時点の未確定項目（履歴）。** Waveform／Paradeの初期scale等はP2-0時点では未確定だった。P2-C3／C4で確定した実装・操作仕様は§14.3を参照する。VectorscopeはP2の対象外で、P3未実装である。
 
-**未確認。** 実装後のNative schema／content、合成と実RAWでの集計、CPU／DX12性能、GPU fallback、周期模様・狭幅の目視、複数DPRでのCanvas品質、特殊表示終了とRegion表示の実機同期、Dockerコンテナ上のJPEG Histogram動作、最終的なpatch targets／digest／EXE SHA、実際の翻案範囲と配布notice。P2-0ではソース照合と設計のみを実施し、製品テスト・ビルド・Native実行・ブラウザ／Desktop操作・実測を行っていない。
+**P2-0時点での未確認事項（履歴）。** 当時の調査では実装後のNative schema/content、実機表示、artifact、最終ライセンス範囲等は未確認だった。完了時点の確認範囲と未実施項目は§14に記録する。性能ベンチマークは実施していない。
+
+## 14. P2実装完了・完了監査記録（2026-11-29）
+
+本節はP2-F時点の現行仕様を記録し、P0調査およびP2-0設計候補を置き換える。LightCraftはv0.20.0、固定upstreamは`192ff72923c39e6623f2c7ff67ab3a119deb8071`。ChromaForge checkout／commit `fd826150273fd0147389038fe69433e03a1e6978`は参照用であり、GenzoRoom managed patchの生成元ではない。
+
+### 14.1 Native集計とMCP契約
+
+NativeはWhole Previewで既に生成された表示用RGBA8を一度走査し、通常WholeのPNG書込み前にRGBと整数Lumaを集計する。別の現像、画像コピー、再デコード、追加の画像走査はない。固定サンプル数上限は1,000,000、各軸の上限は1024。`nx=min(width,1024)`、`ny=min(height,max(floor(1,000,000/nx),1))`とし、各軸のサンプル位置は中央寄せの整数式`floor((2*i+1)*dimension/(2*sampleCount))`。128列以上では`floor(sampleX*128/nx)`へ加算し、128列未満では採取列を最近傍対応で128出力列へ展開する。
+
+出力はR、G、B、Yの4 plane、各128列×64階調、u16飽和加算。RGB階調は`value >> 2`。Yは`(54R + 183G + 19B) >> 8`で整数化し、その後`>> 2`で64段にする。配列順はplane、左から右の列、黒から白の階調。Little-endian固定長は65,536 bytes。alphaは集計重みに使わない。
+
+集計とMCP転送は通常のheadless PNG `render_preview`だけ。通常WholeはPNG image、metadata JSON、第三text content `genzoroom-waveform-v2:` + 標準Base64の3 content。Base64は87,384文字。特殊Whole（Crop／Sharpen／Point Color範囲表示）は2 contentで、Histogram／Waveform Scopeを返さない。Region、JPEG形式、公開`render_photo`、Screenshot、Remote GUI経路へWaveform処理を広げない。公開`render_photo`とheadless `render_preview`の内部指定はRust引数で分離され、内部キーは公開metadataに残らない。
+
+managed patchは`native/lightcraft/patches/0001-v0.20.0-whole-frame.patch`。19対象ファイル、追加1,663行・削除45行、SHA-256 `2f7e4521af527e2e0132470116a9bb23aadb81a63d1f6f4f3a7a7d715f262150`。manifestは固定upstream、targets、行数、digest、`histogramContract: 1`、`waveformContract: 2`と一致する。正式EXE SHA-256は`71d25c63546c5d89e2f6efab33431abf6bdceea0a6f31434f98d63345d6608eb`でreceiptと一致。固定upstreamへの適用、build、receipt／schema markerと通常／特殊応答のartifact検証に成功した。
+
+### 14.2 Backend／HTTP転送
+
+Backendは通常Wholeのmetadata・Histogram・Waveformを検証する。HistogramのRGB/Y各256 binとsamplesはlittle-endian u32、4,100 bytes。WFM Base64は接頭辞、文字長、厳格なBase64、復号後固定長を検証する。特殊Wholeではmetadata検証を維持しつつ、Scopeの集約packとWaveformを省略する。Regionは独立した契約で、Waveformを生成・転送しない。
+
+Windows Whole Preview MIMEは`application/vnd.genzoroom.raw-preview-v2`。通常bodyはPNGに4,100-byte Histogramと65,536-byte Waveformを順に続け、Scope binary合計は69,636 bytes。特殊WholeはPNGのみ。PNG長headerと総body長を境界として検証する。Regionは専用経路／MIMEを維持する。JPEG編集は既存JPEG Histogram経路を使い、Waveformを含まない。
+
+### 14.3 Frontend採用・描画
+
+Frontendは一つの採用済みPreviewに画像とHistogram／Waveformを結び付け、既存のasset、workspace、handle、generation、documentToken、revision、sequence等の所有権判定に従う。Before ScopeはViewerと同じBefore画像公開条件を満たすready frameからのみ選び、未取得・loading・失敗・失効時にAfterへfallbackしない。Backslashも同じ表示側を選ぶ。RegionではViewerと同じ`selectRawRegionDisplay`による側・geometryのWhole Surfaceを使い、選択WholeにScopeがなければ空表示とする。Region tileはScopeを所有しない。
+
+通常Previewでは採用frameのScopeを使う。Crop、Sharpen Preview、Point Color範囲表示では同じ写真・同じAfter側の最後に採用された通常ScopeをRawStateとWhole Surfaceへ一緒に保持する。Curve／Targeted Curve、Mixer、Point Colorの操作Previewは表示中画像と対応するScopeを採用する。操作baselineは対応画像とScopeを保存し、Cancelはbaseline Scopeを直接復元し、空baselineは空にする。特殊表示の再開時はbaselineではなく最新の通常Scopeを使う。写真・workspace等の所有権を越えたScope再利用は行わない。
+
+Scopeモード切替は追加Preview通信を発生させない。WaveformはRGB重畳またはY Only、RGB ParadeはR/G/Bの3区画。RGB／Y Only状態は共有し、Waveform／ParadeのNormal／×5 MAG状態も共有する。Histogram Expandedは独立する。密度表示は列サンプル数補正、98 percentile、glow補正を行い、128×64密度画像をCanvasに線形補間で表示する。plotは完全黒背景、波形画像だけ`lighter`加算合成。MAG切替は密度画像を再利用し、表示座標だけを更新する。Histogramは黒plot背景と固定ピクセルの軸ラベル余白を持つ。JPEGは既存Frontend Histogram計算経路を維持し、LightCraftのRAW／Native-accepted non-RAW Scope転送から分離する。
+
+Windows DesktopでユーザーがRGB Waveform、Y Only、Normal、×5 MAG、RGB Paradeを確認し、最終表示を受け入れた。Docker実機確認は未実施。Export／Immich登録は本P2 Scope作業の実動作確認項目ではなく、ここで成功を主張しない。
+
+### 14.4 P2完了監査 Finding F1〜F5
+
+完了監査は累積差分の静的コード監査を主体とし、既存工程のテスト／artifact結果を利用、必要最小限のfocused testとartifact確認を補足した。性能ベンチマークは実施していない。
+
+| Finding | 原因・修正・結果 |
+|---|---|
+| F1 | 正式EXE／receiptがresolverの自動検出候補外にあり、以前の候補artifactが選ばれた。F5成果物を既存の最高優先候補`.tmp/lightcraft-0.20.0-p3/target-p1a-histogram/release/`へ対で配置し、ハッシュ・receipt・manifest・契約1/2・artifact gateを照合。resolver製品コード変更・Commitなし。古いEXEは削除せず低優先側に保持。明示指定された旧`GENZOROOM_LIGHTCRAFT_EXE`がDesktopでNative利用不可を引き起こし、環境変数解除後にユーザーが正常動作を確認した。 |
+| F2 | Sharpen設定ACK待ちに既存Preview要求が早期returnし、特殊Previewへscopeが渡らなかった。採用時に同一文書の現行After Scopeを既存状態からidentity確認して保持。設定revisionだけでは同一文書Scopeを失効させず、別asset／workspace／handle／generation／documentTokenは除外。新状態管理は追加せず、不要な`retainedScopeData`リレーを撤去。回帰test、focused tests、TypeScript、diff check成功。Commit `020ae6e9d33bb3f94720b1437a19e7801385492b`。 |
+| F3 | MAGを密度生成effectへ結び付けていたため、切替ごとに画像生成とobserver/listener再登録が起きた。密度生成と表示描画を分離し、同じdata／実効channel／modeでは画像を再利用。MAGは表示座標のみ更新し、observer/listenerの不要な再登録なし。入力・有効channel・mode変更時に更新し、空データとunmount cleanupも検証。focused tests、TypeScript、diff check成功。Commit `b41f15cbc2937a6b1d005edad7a7d14bc8acff4a`。 |
+| F4 | 特殊Wholeでも不要なHistogram bin集約と4,100-byte packを行っていた。metadata／bin／samples検証は維持し、`include_scope=True`のときだけ集約・pack。通常Scope内容、特殊WholeのScopeなし、不正metadata拒否をfocused testで確認。Python構文／diff check成功。Commit `f62d14df3e7a7446812ed95b669f92c7306dcc10`。 |
+| F5 | MCP組立でWaveform Base64を`to_string()`複製後にJSON keyをremoveしていた。先に所有JSON値をremoveし、その値からcontentを作り、余分なBase64中間文字列を排除。content順序・接頭辞・内容・エラー時の契約を維持。formal patch適用、Native focused tests、build、artifact／schema／応答検証成功。Commit `787931284588ce01aa1ac5497d6500b35f6db629`。 |
+
+F2〜F5の各Commitは個別にレビューPASS済み。F1はローカル配置のみ。P2の完了はP3 Vectorscope実装を意味しない。
+
+### 14.5 ChromaForge参照と由来
+
+参照用のChromaForge固定commitは`fd826150273fd0147389038fe69433e03a1e6978`。そのRaster集計形式・sampling、密度正規化、98 percentile、色の加算表示等を調査資料として参照した。実装記録では、今回のGenzoRoom Native集計／Frontend描画コードは独立実装であり、ChromaForgeのコードを直接移植または翻案した箇所はない。ChromaForgeはMITまたはGPL-3.0-or-laterを掲げ、固定commitのLICENSE／NOTICEを§4にリンクしているが、取り込んだChromaForge由来コードがないため、本変更にChromaForgeコードの著作権表示を追加する必要はない。これは今回の実装記録上のコード由来の整理であり、法律意見ではない。ChromaForge checkoutはpatch生成元ではなく、managed patchはLightCraft固定upstreamから生成する。
