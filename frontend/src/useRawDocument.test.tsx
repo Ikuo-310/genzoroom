@@ -1447,13 +1447,15 @@ describe('RAW document lifetime', () => {
     await act(async () => { current!.cancelPointColorInteraction(); }); await flush();
   });
 
-  it('keeps the last ordinary Histogram during an adopted Point Color range Draft', async () => {
-    const ordinaryHistogram = { r: new Uint32Array(256), g: new Uint32Array(256), b: new Uint32Array(256), y: new Uint32Array(256) };
-    ordinaryHistogram.r[18] = 4;
+  it('keeps the latest ordinary Scope after Point Color range Resume and restores its baseline on Cancel', async () => {
+    const scopeA = { r: new Uint32Array(256), g: new Uint32Array(256), b: new Uint32Array(256), y: new Uint32Array(256) };
+    const scopeB = { r: new Uint32Array(256), g: new Uint32Array(256), b: new Uint32Array(256), y: new Uint32Array(256) };
+    scopeA.r[18] = 4; scopeB.g[73] = 7;
     vi.mocked(api.readRawSettings).mockImplementation(async doc => ({ ...rawSettings(doc), point_colors: [pointColor] }));
     vi.mocked(api.rawPreview).mockImplementation(async (_doc, sequence, _signal, kind = 'after', target, _curve, _targeted, _mixer, interaction) => ({
       ...pointFrame, sequence, kind, quality: target?.quality ?? 'full', interactionSequence: interaction?.sequence,
-      scopeData: target?.pointColorRangeIndex === undefined ? previewScopes(ordinaryHistogram, 18) : null,
+      scopeData: target?.pointColorRangeIndex !== undefined ? null
+        : interaction ? previewScopes(scopeB, 73) : previewScopes(scopeA, 18),
     }));
     await render('a'); await flush();
     expect(current?.scopeData?.histogram?.r[18]).toBe(4);
@@ -1468,7 +1470,28 @@ describe('RAW document lifetime', () => {
     expect(vi.mocked(api.rawPreview).mock.calls.at(-1)?.[4]?.pointColorRangeIndex).toBe(0);
     expect(current?.scopeData?.histogram?.r[18]).toBe(4);
     expect(current?.scopeData?.waveform[18]).toBe(18);
-    await act(async () => { current!.cancelPointColorInteraction(); }); await flush();
+    act(() => current!.setPointColorRangeIndex(null)); await flush();
+    act(() => current!.updatePointColorInteraction(16));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 65)); }); await flush();
+    expect(vi.mocked(api.rawPreview).mock.calls.at(-1)?.[4]).not.toHaveProperty('pointColorRangeIndex');
+    expect(current?.scopeData?.histogram?.g[73]).toBe(7);
+    expect(current?.scopeData?.waveform[73]).toBe(73);
+    act(() => current!.setPointColorRangeIndex(0)); await flush();
+    act(() => current!.updatePointColorInteraction(24));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 65)); }); await flush();
+    expect(vi.mocked(api.rawPreview).mock.calls.at(-1)?.[4]?.pointColorRangeIndex).toBe(0);
+    expect(current?.scopeData?.histogram?.g[73]).toBe(7);
+    expect(current?.scopeData?.waveform[73]).toBe(73);
+
+    const replayed = deferred<api.RawFrame>();
+    const requestsBeforeCancel = vi.mocked(api.rawPreview).mock.calls.length;
+    vi.mocked(api.rawPreview).mockReturnValueOnce(replayed.promise);
+    await act(async () => { current!.cancelPointColorInteraction(); await flush(); });
+    expect(vi.mocked(api.rawPreview).mock.calls).toHaveLength(requestsBeforeCancel + 1);
+    expect(vi.mocked(api.rawPreview).mock.results[requestsBeforeCancel]?.value).toBe(replayed.promise);
+    expect(current?.scopeData?.histogram?.r[18]).toBe(4);
+    expect(current?.scopeData?.waveform[18]).toBe(18);
+    await act(async () => { replayed.resolve({ ...pointFrame, scopeData: previewScopes(scopeB, 73) }); await flush(); });
   });
 
   it('keeps the adopted Scope aligned through a sharpen Whole Preview and refreshes it on ordinary return', async () => {

@@ -804,16 +804,21 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
             owner.displayedSequence = sequence;
             if (owner.url) urls.release(owner.url);
             owner.url = candidate;
+            const previousSurface = wholeSurfaces.current.after;
+            const scopeData = target.pointColorRangeIndex === undefined ? frame.scopeData ?? undefined
+              : previousSurface?.doc.assetId === doc.assetId && previousSurface.doc.workspaceId === doc.workspaceId
+                && previousSurface.doc.handle === doc.handle && previousSurface.doc.generation === doc.generation
+                && previousSurface.doc.documentToken === doc.documentToken ? previousSurface.scopeData : undefined;
             if (frame.frame) {
               publishedFrame = { revision: doc.revision, quality: frame.quality ?? 'draft', frame: frame.frame };
               wholeSurfaces.current.after = { url: candidate, doc: { ...doc }, frame: frame.frame,
                 quality: frame.quality ?? 'draft', maxSide: target.maxSide,
-                scopeData: target.pointColorRangeIndex === undefined ? frame.scopeData ?? undefined : owner.baseline?.scopeData,
+                scopeData,
                 ...(target.pointColorRangeIndex === undefined ? {} : { pointColorRangeIndex: target.pointColorRangeIndex }) };
             }
             setState(previous => previous && previous.assetId === assetId ? { ...previous, url: candidate,
               width: frame.width, height: frame.height, frame: frame.frame, quality: frame.quality ?? 'draft',
-              scopeData: target.pointColorRangeIndex === undefined ? frame.scopeData ?? undefined : owner.baseline?.scopeData,
+              scopeData,
               imageRevision: doc.revision, displayError: undefined } : previous);
             overlay.refresh();
           }).catch(cause => {
