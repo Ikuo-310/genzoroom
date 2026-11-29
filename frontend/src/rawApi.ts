@@ -19,9 +19,11 @@ export type RawGeometry = { geometryId: string; nativeWidth: number; nativeHeigh
 export type RawDisplayTarget = { quality: 'draft' | 'full'; mode: 'whole' | 'crop-edit'; maxSide: number; viewGeneration: number; geometryId: string | null;
   pointColorRangeIndex?: number; sharpenPreview?: 'grayscale' | 'detail' | 'mask' };
 export type RawCropDisplay = { canonicalGeometry: { crop: RawCrop; orientation: string }; bitmapSpace: 'oriented-warped-unstraightened-flipped'; settingsFingerprint: string };
+export type RawHistogram = Histogram & { samples: number };
+export type RawPreviewScopes = { histogram: RawHistogram; waveform: Uint16Array };
 export type RawFrame = { blob: Blob; width: number; height: number; epoch: number; sequence: number; kind?: 'before' | 'after'; key?: string;
   quality?: 'draft' | 'full'; frame?: RawGeometry; cropDisplay?: RawCropDisplay; interactionId?: string; interactionSequence?: number;
-  curvePoints?: RawCurvePoint[]; pointColorRangeIndex?: number; histogram?: Histogram };
+  curvePoints?: RawCurvePoint[]; pointColorRangeIndex?: number; scopeData: RawPreviewScopes | null };
 export class RawSuperseded extends Error {
   constructor(public readonly reason: 'revision' | 'replaced' | 'cancelled') { super(reason); }
 }
@@ -191,6 +193,10 @@ export type RawHistoryData = RawDocument & Pick<RawHistoryResult, 'history' | 'h
   recipeRevision: number; recipeFingerprint: string | null; steps: RawHistoryStep[] };
 const fingerprint = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const MAX_IMAGE_BYTES = RAW_WHOLE_MAX_BYTES;
+const RAW_PREVIEW_MIME = 'application/vnd.genzoroom.raw-preview-v1';
+const RAW_HISTOGRAM_BYTES = 4100;
+const RAW_WAVEFORM_BYTES = 49152;
+const RAW_PREVIEW_SCOPE_BYTES = RAW_HISTOGRAM_BYTES + RAW_WAVEFORM_BYTES;
 const opaque = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
 const integer = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const uuid = (id: unknown): id is string => typeof id === 'string' && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id);
@@ -876,7 +882,7 @@ export async function rawPreview(doc: RawDocument, serial: number, signal: Abort
     };
     const check = () => {
       signal.throwIfAborted();
-      if (response.status !== 200 || response.headers.get('content-type') !== 'image/png'
+      if (response.status !== 200 || response.headers.get('content-type') !== RAW_PREVIEW_MIME
         || numeric('generation') !== doc.generation || numeric('revision') !== doc.revision
         || numeric('serial') !== serial || response.headers.get('x-raw-token') !== doc.documentToken
         || (response.headers.get('x-raw-kind') ?? 'after') !== kind
@@ -905,28 +911,40 @@ export async function rawPreview(doc: RawDocument, serial: number, signal: Abort
     const width = numeric('width'), height = numeric('height'), epoch = numeric('epoch'), sequence = numeric('sequence');
     if (frame && (frame.fullWidth !== width || frame.fullHeight !== height)) throw new RawApiError('raw_invalid_response');
     if (!width || !height || Math.max(width, height) > (target?.maxSide ?? RAW_PREVIEW_MAX_SIDE) || width * height > RAW_PREVIEW_MAX_SIDE ** 2) throw new RawApiError('raw_invalid_response');
-    const bytes = await readBounded(response, MAX_IMAGE_BYTES);
+    const pngLengthText = response.headers.get('x-raw-png-bytes');
+    if (!pngLengthText || !/^\d{1,16}$/.test(pngLengthText)) throw new RawApiError('raw_invalid_response');
+    const pngLength = Number(pngLengthText);
+    if (!Number.isSafeInteger(pngLength) || pngLength <= 0 || pngLength > MAX_IMAGE_BYTES) throw new RawApiError('raw_invalid_response');
+    // Scope-free Whole variants are identified by the already-validated request/echo metadata.
+    const specialWhole = target?.mode === 'crop-edit' || target?.sharpenPreview !== undefined || target?.pointColorRangeIndex !== undefined;
+    const expectedLength = pngLength + (specialWhole ? 0 : RAW_PREVIEW_SCOPE_BYTES);
+    const contentLength = response.headers.get('content-length');
+    if (contentLength !== null && (!/^\d{1,16}$/.test(contentLength) || Number(contentLength) !== expectedLength))
+      throw new RawApiError('raw_invalid_response');
+    const bytes = await readBounded(response, expectedLength);
+    if (bytes.length !== expectedLength) throw new RawApiError('raw_invalid_response');
     try { frontendLogger.add({ level: 'debug', component: 'raw', event: 'preview.received', context: {
       generation: doc.generation, revision: doc.revision, renderSerial: serial, kind, quality: quality ?? 'full', requestedMaxSide: target?.maxSide ?? 1024,
       width, height, payloadBytes: bytes.length, responseWaitMs: responseStarted - started,
       bodyReadMs: performance.now() - responseStarted } }); } catch { /* Optional diagnostics. */ }
     check();
     if (![137, 80, 78, 71, 13, 10, 26, 10].every((byte, index) => bytes[index] === byte)) throw new RawApiError('raw_invalid_response');
-    const histogramFormat = response.headers.get('x-raw-histogram-format');
-    const histogramText = response.headers.get('x-raw-histogram');
-    if (histogramFormat !== 'u32le-r256-g256-b256-luma256-samples-v1' || !histogramText
-      || histogramText.length !== 5468 || !/^(?:[A-Za-z0-9+/]{4}){1366}[A-Za-z0-9+/]{3}=$/.test(histogramText))
-      throw new RawApiError('raw_invalid_response');
-    let histogramBytes: string;
-    try { histogramBytes = atob(histogramText); } catch { throw new RawApiError('raw_invalid_response'); }
-    if (histogramBytes.length !== 4100) throw new RawApiError('raw_invalid_response');
-    const view = new DataView(Uint8Array.from(histogramBytes, character => character.charCodeAt(0)).buffer);
-    const channel = (offset: number) => Uint32Array.from({ length: 256 }, (_, index) => view.getUint32((offset + index) * 4, true));
-    const histogram: Histogram = { r: channel(0), g: channel(256), b: channel(512), y: channel(768) };
-    return { blob: new Blob([bytes], { type: 'image/png' }), width, height, epoch, sequence,
+    let scopeData: RawPreviewScopes | null = null;
+    if (!specialWhole) {
+      const scopesStart = pngLength;
+      const view = new DataView(bytes.buffer, bytes.byteOffset + scopesStart, RAW_PREVIEW_SCOPE_BYTES);
+      const channel = (offset: number) => Uint32Array.from({ length: 256 }, (_, index) => view.getUint32(offset + index * 4, true));
+      const histogram: RawHistogram = { r: channel(0), g: channel(1024), b: channel(2048), y: channel(3072),
+        samples: view.getUint32(4096, true) };
+      const waveformView = new DataView(bytes.buffer, bytes.byteOffset + scopesStart + RAW_HISTOGRAM_BYTES, RAW_WAVEFORM_BYTES);
+      const waveform = new Uint16Array(24576);
+      for (let index = 0; index < waveform.length; index++) waveform[index] = waveformView.getUint16(index * 2, true);
+      scopeData = { histogram, waveform };
+    }
+    return { blob: new Blob([bytes.subarray(0, pngLength)], { type: 'image/png' }), width, height, epoch, sequence,
       kind, quality, frame, cropDisplay, ...(rangeText === null ? {} : { pointColorRangeIndex: Number(rangeText) }),
       ...(activeInteraction ? { interactionId: activeInteraction.id, interactionSequence } : {}), ...(curvePoints ? { curvePoints } : {}),
-      ...(kind === 'before' ? { key: doc.beforeKey! } : {}), histogram };
+      ...(kind === 'before' ? { key: doc.beforeKey! } : {}), scopeData };
   } finally { await response.body?.cancel().catch(() => {}); }
 }
 
