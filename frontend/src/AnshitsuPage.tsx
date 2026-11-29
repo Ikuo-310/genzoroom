@@ -158,6 +158,7 @@ export function AnshitsuPage() {
   const [viewerFocusMode, setViewerFocusMode] = useState(false);
   const exitToHomeRef = useRef<() => Promise<void>>(async () => {});
   const [scopePanelBasis, setScopePanelBasis] = useState(readScopePanelBasis);
+  const [scopeType, setScopeType] = useState<'histogram' | 'waveform'>('histogram');
   const [persistentBeforeAdjustments, setPersistentBeforeAdjustments] = useState(false);
   // Scope needs the effective Viewer state because the persistent choice omits held Backslash.
   const [viewerShowsBefore, setViewerShowsBefore] = useState(false);
@@ -1136,12 +1137,16 @@ export function AnshitsuPage() {
       rightPanel={<>
         <WorkspaceSection title={t('workspace.scope')} className="scope-section"
           style={{ '--scope-panel-basis': `${scopePanelBasis}%` } as CSSProperties}
-          headerAction={<select className="scope-type-select" aria-label={t('workspace.scopeType')} defaultValue="histogram">
+          headerAction={<select className="scope-type-select" aria-label={t('workspace.scopeType')} value={usesLightcraft ? scopeType : 'histogram'}
+            onChange={event => setScopeType(event.currentTarget.value === 'waveform' ? 'waveform' : 'histogram')}>
             <option value="histogram">{t('workspace.histogram')}</option>
+            {usesLightcraft && <option value="waveform">{t('workspace.waveform')}</option>}
           </select>}>
           <ScopePanel histogram={usesLightcraft
             ? rawScopeData?.histogram ?? null
             : activeHistograms?.[viewerShowsBefore ? 'before' : 'after'] ?? null}
+            waveform={usesLightcraft ? rawScopeData?.waveform ?? null : null}
+            view={usesLightcraft ? scopeType : 'histogram'}
             keyboardBlocked={(!editable && !usesLightcraft) || workspaceKeyboardBlocked} />
         </WorkspaceSection>
         <ScopeResizeHandle value={scopePanelBasis} onChange={setScopePanelBasis} onCommit={saveScopePanelBasis} label={t('workspace.resizeScope')} />

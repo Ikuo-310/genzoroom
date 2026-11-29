@@ -3,10 +3,11 @@ import { useTranslation } from 'react-i18next';
 import type { Histogram } from './histogram';
 import { isNativeEditingTarget, matchesShortcut } from './editShortcuts';
 import { HistogramGraph } from './HistogramGraph';
+import { WaveformGraph } from './WaveformGraph';
 import { useShortcutDisplay } from './useShortcutDisplay';
 import type { ShortcutId } from './editShortcuts';
 
-type Props = { histogram: Histogram | null; keyboardBlocked?: boolean };
+type Props = { histogram: Histogram | null; waveform?: Uint16Array | null; view?: 'histogram' | 'waveform'; keyboardBlocked?: boolean };
 type Channel = 'r' | 'g' | 'b';
 type Channels = Record<Channel, boolean>;
 
@@ -15,13 +16,19 @@ function toggleChannel(current: Channels, channel: Channel): Channels {
   return { ...current, [channel]: !current[channel] };
 }
 
-export function ScopePanel({ histogram, keyboardBlocked = false }: Props) {
+export function ScopePanel({ histogram, waveform = null, view = 'histogram', keyboardBlocked = false }: Props) {
   const { t } = useTranslation();
   const shortcut = useShortcutDisplay();
   const channelShortcut: Record<Channel, ShortcutId> = { r: 'scopeRed', g: 'scopeGreen', b: 'scopeBlue' };
   const [channels, setChannels] = useState({ r: true, g: true, b: true });
   const [yOnly, setYOnly] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [magnified, setMagnified] = useState(false);
+  const isWaveform = view === 'waveform';
+  const scale = isWaveform ? magnified : expanded;
+  const scaleLabel = t(isWaveform ? 'workspace.waveformScale' : 'workspace.histogramScale');
+  const normalLabel = t('workspace.histogramNormal');
+  const expandedLabel = t(isWaveform ? 'workspace.waveformMagnified' : 'workspace.histogramExpanded');
   const channelNames = { r: t('workspace.histogramRed'), g: t('workspace.histogramGreen'), b: t('workspace.histogramBlue') };
 
   useEffect(() => {
@@ -34,7 +41,10 @@ export function ScopePanel({ histogram, keyboardBlocked = false }: Props) {
         || document.querySelector('dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], details.edit-settings-menu[open]')) return;
       event.preventDefault();
       if (event.repeat) return;
-      if (isScaleToggle) setExpanded((current) => !current);
+      if (isScaleToggle) {
+        if (isWaveform) setMagnified((current) => !current);
+        else setExpanded((current) => !current);
+      }
       else if (isYToggle) setYOnly((current) => !current);
       else if (channel) {
         if (yOnly) setYOnly(false);
@@ -43,17 +53,17 @@ export function ScopePanel({ histogram, keyboardBlocked = false }: Props) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [keyboardBlocked, yOnly]);
+  }, [keyboardBlocked, yOnly, isWaveform]);
 
   return <div className="scope-panel">
     <div className="scope-panel-toolbar">
       <div className="histogram-channel-controls" role="group" aria-label={t('workspace.histogramChannels')}>
         <button type="button" className="tool-button before-after-controls histogram-scale-toggle"
-          aria-label={t('workspace.histogramScale')} aria-description={t(expanded ? 'workspace.histogramExpanded' : 'workspace.histogramNormal')}
-          title={shortcut.title(t('workspace.histogramScale'), 'scopeScale')}
-          aria-pressed={expanded} onClick={() => setExpanded((current) => !current)}>
-          <span className={!expanded ? 'active' : undefined}>{t('workspace.histogramNormal')}</span>
-          <span className={expanded ? 'active' : undefined}>{t('workspace.histogramExpanded')}</span>
+          aria-label={scaleLabel} aria-description={t(scale ? (isWaveform ? 'workspace.waveformMagnified' : 'workspace.histogramExpanded') : 'workspace.histogramNormal')}
+          title={shortcut.title(scaleLabel, 'scopeScale')}
+          aria-pressed={scale} onClick={() => isWaveform ? setMagnified((current) => !current) : setExpanded((current) => !current)}>
+          <span className={!scale ? 'active' : undefined}>{normalLabel}</span>
+          <span className={scale ? 'active' : undefined}>{expandedLabel}</span>
         </button>
         {(['r', 'g', 'b'] as const).map((channel) => <button key={channel} type="button"
           className={`histogram-channel-button channel-${channel}${channels[channel] ? ' selected' : ''}`}
@@ -67,6 +77,8 @@ export function ScopePanel({ histogram, keyboardBlocked = false }: Props) {
           onClick={() => setYOnly((current) => !current)}>{t('workspace.yOnly')}</button>
       </div>
     </div>
-    <HistogramGraph histogram={histogram} channels={channels} yOnly={yOnly} expanded={expanded} />
+    {isWaveform
+      ? <WaveformGraph waveform={waveform} channels={channels} yOnly={yOnly} magnified={magnified} label={t('workspace.waveformGraph')} />
+      : <HistogramGraph histogram={histogram} channels={channels} yOnly={yOnly} expanded={expanded} />}
   </div>;
 }

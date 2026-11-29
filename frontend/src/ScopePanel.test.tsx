@@ -7,6 +7,7 @@ import i18n from './i18n';
 import { histogramDisplayMaximum } from './HistogramGraph';
 import { ScopePanel } from './ScopePanel';
 import { AdjustmentSlider } from './AdjustmentSlider';
+import { WaveformGraph } from './WaveformGraph';
 
 function histogram(r: number, g: number, b: number, y: number): Histogram {
   const make = (value: number) => {
@@ -29,8 +30,8 @@ function denseHistogram(value = 10): Histogram {
 let host: HTMLDivElement;
 let root: Root;
 
-function render(data: Histogram | null, keyboardBlocked = false) {
-  act(() => root.render(<ScopePanel histogram={data} keyboardBlocked={keyboardBlocked} />));
+function render(data: Histogram | null, keyboardBlocked = false, view: 'histogram' | 'waveform' = 'histogram', waveform: Uint16Array | null = null) {
+  act(() => root.render(<ScopePanel histogram={data} waveform={waveform} view={view} keyboardBlocked={keyboardBlocked} />));
 }
 
 function renderWithAdjustmentSlider(scopeFirst: boolean, onChange: (value: number) => void) {
@@ -375,5 +376,33 @@ describe('ScopePanel', () => {
     expect(host.querySelector('[data-channel="r"]')?.getAttribute('d')).toContain('12,');
     render(histogram(101, 102, 103, 104));
     expect(host.querySelector('[data-channel="r"]')?.getAttribute('d')).toContain('101,');
+  });
+
+  it('shares RGB and Y Only controls while keeping Histogram Expanded separate from Waveform MAG', () => {
+    const data = histogram(40, 90, 180, 100);
+    render(data);
+    act(() => scaleToggle().click());
+    act(() => button('G').click());
+    const waveform = new Uint16Array(128 * 64 * 4);
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => null);
+    render(data, false, 'waveform', waveform);
+    expect(host.querySelector('.waveform-graph')).not.toBeNull();
+    expect(host.querySelector('.histogram-graph')).toBeNull();
+    expect(button('G').getAttribute('aria-pressed')).toBe('false');
+    expect(scaleToggle().getAttribute('aria-pressed')).toBe('false');
+    expect(scaleToggle().getAttribute('aria-label')).toBe('Waveform vertical scale');
+    expect(scaleToggle().textContent).toBe('Normal×5 MAG');
+    numpad('NumpadDecimal');
+    expect(scaleToggle().getAttribute('aria-pressed')).toBe('true');
+    numpad('Numpad1');
+    expect(button('R').getAttribute('aria-pressed')).toBe('false');
+    numpad('Numpad0');
+    expect(button('Y Only').getAttribute('aria-pressed')).toBe('true');
+    numpad('NumpadDecimal');
+    expect(scaleToggle().getAttribute('aria-pressed')).toBe('false');
+    render(data);
+    expect(scaleToggle().getAttribute('aria-pressed')).toBe('true');
+    expect(button('G').getAttribute('aria-pressed')).toBe('false');
+    expect(button('Y Only').getAttribute('aria-pressed')).toBe('true');
   });
 });

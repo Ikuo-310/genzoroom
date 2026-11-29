@@ -147,6 +147,32 @@ it('keeps the Native Histogram shortcut available and plots the adopted Native d
   expect(red.getAttribute('aria-pressed')).toBe('false');
 });
 
+it('offers Waveform on LightCraft, keeps selection local, and falls back to Histogram on JPEG', async () => {
+  const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => null as never);
+  const r = new Uint32Array(256), g = new Uint32Array(256), b = new Uint32Array(256), y = new Uint32Array(256);
+  const waveform = previewScopes({ r, g, b, y }, 42).waveform;
+  vi.mocked(rawApi.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1,
+    scopeData: { histogram: { r, g, b, y, samples: 1 }, waveform } });
+  await mount();
+  const select = host.querySelector<HTMLSelectElement>('.scope-type-select')!;
+  expect([...select.options].map(option => option.value)).toEqual(['histogram', 'waveform']);
+  const previewCalls = vi.mocked(rawApi.rawPreview).mock.calls.length;
+  act(() => { select.value = 'waveform'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  await flush();
+  expect(host.querySelector('.waveform-graph')).not.toBeNull();
+  expect(host.querySelector('.histogram-graph')).toBeNull();
+  expect(vi.mocked(rawApi.rawPreview)).toHaveBeenCalledTimes(previewCalls);
+
+  developmentPolicy.engine = 'jpeg';
+  act(() => host.querySelectorAll<HTMLButtonElement>('.filmstrip-item')[1].click());
+  await flush();
+  const jpegSelect = host.querySelector<HTMLSelectElement>('.scope-type-select')!;
+  expect(jpegSelect.value).toBe('histogram');
+  expect([...jpegSelect.options].map(option => option.value)).toEqual(['histogram']);
+  expect(host.querySelector('.waveform-graph')).toBeNull();
+  context.mockRestore();
+});
+
 it('synchronizes the Native Edit menu from the active LightCraft owner and dispatches through the copy handler', async () => {
   const setEditMenuState = vi.fn(async () => {});
   window.__GENZOROOM_DESKTOP__ = { respond: vi.fn(async () => {}), setEditMenuState };
