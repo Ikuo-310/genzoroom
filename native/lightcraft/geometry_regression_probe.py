@@ -83,7 +83,7 @@ async def probe(binary, private, backend, *, sanity=False, comparison_images=Non
                 started = perf_counter()
                 result = await client.call_tool_result('render_preview', {'id': photo, 'max_side': side,
                     'quality': 'full', 'preview_contract': 1, 'stage_cache': 'off'}, timeout=90)
-                whole_png, _, _, metadata = _validate_png(result, photo, side, quality='full')
+                whole_png, _, _, metadata, _ = _validate_png(result, photo, side, quality='full')
                 whole_ms.append((perf_counter() - started) * 1000)
                 if backend == 'dx12':
                     assert metadata['execution']['outcome'] == 'gpu_success'
@@ -129,7 +129,7 @@ async def probe(binary, private, backend, *, sanity=False, comparison_images=Non
             started = perf_counter()
             cached_whole = await client.call_tool_result('render_preview', {'id': photo, 'max_side': 2048,
                 'quality': 'full', 'preview_contract': 1, 'stage_cache': 'on', 'stage_cache_budget_bytes': 512 * 1024**2}, timeout=90)
-            cached_whole_png, _, _, cached_metadata = _validate_png(cached_whole, photo, 2048, quality='full')
+            cached_whole_png, _, _, cached_metadata, _ = _validate_png(cached_whole, photo, 2048, quality='full')
             warm_whole_ms = (perf_counter() - started) * 1000
             assert cached_whole_png == whole_png, 'Whole cache must preserve same-engine Full pixels'
             assert cached_metadata['frame']['geometryId'] == geometry['geometryId']
@@ -165,7 +165,7 @@ async def probe(binary, private, backend, *, sanity=False, comparison_images=Non
                     if mode == 'on':
                         arguments['stage_cache_budget_bytes'] = 512 * 1024**2
                     result = await client.call_tool_result('render_preview', arguments, timeout=90)
-                    pixels, _, _, before_meta = _validate_png(result, photo, 2048, kind='before',
+                    pixels, _, _, before_meta, _ = _validate_png(result, photo, 2048, kind='before',
                         before_fingerprint=baseline['beforeFingerprint'], geometry=before_geometry, quality='full')
                     if backend == 'dx12':
                         assert before_meta['execution']['outcome'] == 'gpu_success'

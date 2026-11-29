@@ -131,7 +131,7 @@ async def measure(binary, private, backend, cache):
                 raw = await client.call_tool_result('render_preview', {'id': photo, 'max_side': side,
                     'quality': 'full', 'preview_contract': 1, **cache_args}, timeout=120)
                 received = time.perf_counter()
-                png, _, _, meta = _validate_png(raw, photo, side, quality='full')
+                png, _, _, meta, _ = _validate_png(raw, photo, side, quality='full')
                 geometry = {k: meta['frame'][k] for k in ('nativeWidth', 'nativeHeight', 'geometryId')}
                 rows.append({'scenario': f'whole{side}', 'temperature': 'cold-first-preview' if side == 1024 else 'warm-source',
                     'mcpRoundTripMs': (received-start)*1000, 'backendValidationMs': (time.perf_counter()-received)*1000,

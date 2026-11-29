@@ -13,7 +13,7 @@ import pytest
 import lightcraft_raw as module
 from lightcraft_raw import (DevelopSnapshot, LightCraftRawSession, PreviewFrame, RawTimeouts,
                             SUPERSEDED, _settings_json, _validate_png)
-from lightcraft_mcp import LightCraftError, MCPTransportError
+from lightcraft_mcp import LightCraftError, MCPTransportError, MAX_PREVIEW_LINE_BYTES
 from lightcraft_runtime import LightCraftManager
 from lightcraft_artifact import MANAGED
 from tests.test_lightcraft_mcp import reply, until
@@ -800,9 +800,11 @@ def image_result(photo=1, data=None, w=16, h=12):
     for channel, value in zip(("r", "g", "b", "luma"), (30, 50, 80, 42)):
         histogram[channel][value] = samples
     histogram["samples"] = samples
+    waveform = base64.b64encode(bytes(module.WAVEFORM_BYTES)).decode("ascii")
     return {"isError": False, "content": [
         {"type": "image", "data": base64.b64encode(data or png(w, h)).decode(), "mimeType": "image/png"},
-        {"type": "text", "text": json.dumps({"id": photo, "width": w, "height": h, "histogram": histogram})}]}
+        {"type": "text", "text": json.dumps({"id": photo, "width": w, "height": h, "histogram": histogram})},
+        {"type": "text", "text": module.WAVEFORM_PREFIX + waveform}]}
 
 
 def merge(base, patch):
@@ -829,6 +831,7 @@ def merge(base, patch):
 class RawProcess(FakeProcess):
     def __init__(self):
         super().__init__()
+        self.stdout._limit = MAX_PREVIEW_LINE_BYTES
         self.pid = 12345
         self.photos = {}
         self.next_photo_id = 1
@@ -858,6 +861,7 @@ class RawProcess(FakeProcess):
         self.wb_override = {}
         self.before_supported = False
         self.before_wrong_kind = False
+        self.point_color_range_supported = False
         self.adaptive_supported = False
         self.sharpen_preview_supported = False
         self.frame_supported = False
@@ -899,6 +903,12 @@ class RawProcess(FakeProcess):
                     "before": {"type": "boolean"}, "quality": {"type": "string", "enum": ["draft", "full"]},
                     "include_frame": {"type": "boolean"},
                     "sharpen_preview": {"type": "string", "enum": ["grayscale", "detail", "mask"]}})]})
+            if self.point_color_range_supported:
+                range_index = {"type": "integer", "minimum": 0, "maximum": 7}
+                return reply(self.stdout, message, {"tools": [
+                    preview_tool({"before": {"type": "boolean"}, "point_color_range_index": range_index}),
+                    {"name": "render_region_preview", "inputSchema": {"properties": {
+                        "point_color_range_index": range_index}}}]})
             if self.simple_crop_supported:
                 return reply(self.stdout, message, {"tools": [preview_tool(
                     {"include_frame": {"type": "boolean"}, "crop_edit": {"type": "boolean"}})]})
@@ -990,6 +1000,8 @@ class RawProcess(FakeProcess):
                         metadata = json.loads(result["content"][1]["text"])
                         metadata.update(kind="before" if args.get("before") else "after",
                                         quality=args.get("quality", "full"))
+                        if "point_color_range_index" in args:
+                            metadata["pointColorRangeIndex"] = args["point_color_range_index"]
                         if "sharpen_preview" in args:
                             metadata["sharpenPreview"] = args["sharpen_preview"]
                         result["content"][1]["text"] = json.dumps(metadata)
@@ -1013,6 +1025,8 @@ class RawProcess(FakeProcess):
                             metadata = json.loads(result["content"][1]["text"])
                             metadata["cropEdit"] = True
                             result["content"][1]["text"] = json.dumps(metadata)
+                        if any(key in args for key in ("crop_edit", "simple_crop", "point_color_range_index", "sharpen_preview")):
+                            result["content"].pop()
                         if self.bad_image:
                             result["content"][0]["data"] = "broken"
                         reply(self.stdout, message, result)
@@ -1288,7 +1302,7 @@ class RawProcess(FakeProcess):
         super().exit(code)
 
 
-async def create(tmp_path, *, timeouts=QUICK, adaptive=False):
+async def create(tmp_path, *, timeouts=QUICK, adaptive=False, point_color_range=False):
     exe = tmp_path / "engine.exe"
     exe.write_bytes(b"fake")
     # RAW fixtures attest their exact synthetic executable, like a managed production process.
@@ -1309,6 +1323,7 @@ async def create(tmp_path, *, timeouts=QUICK, adaptive=False):
     async def spawn(*args, **kwargs):
         child = RawProcess()
         child.adaptive_supported = adaptive
+        child.point_color_range_supported = point_color_range
         children.append(child)
         return child
 
@@ -1346,9 +1361,11 @@ def test_import_edit_readback_restore_preview_and_capacity(tmp_path):
             assert [c for c, _ in child.commands][-3:] == ["develop.reset", "develop.merge", "develop.get"]
             frame = await raw.request_preview(handle, restored.revision)
             assert isinstance(frame, PreviewFrame) and frame.data.startswith(b"\x89PNG")
-            assert frame.histogram_data is not None and len(frame.histogram_data) == module.HISTOGRAM_BYTES
-            assert int.from_bytes(frame.histogram_data[30 * 4:31 * 4], "little") == 192
-            assert int.from_bytes(frame.histogram_data[-4:], "little") == 192
+            assert frame.scope_data is not None
+            assert len(frame.scope_data.histogram) == module.HISTOGRAM_BYTES
+            assert len(frame.scope_data.waveform) == module.WAVEFORM_BYTES
+            assert int.from_bytes(frame.scope_data.histogram[30 * 4:31 * 4], "little") == 192
+            assert int.from_bytes(frame.scope_data.histogram[-4:], "little") == 192
             assert frame.handle == handle and frame.revision == restored.revision
             second, _ = await raw.open_raw("pentax", files[1])
             assert (await raw.select(handle)).handle == handle
@@ -1361,6 +1378,20 @@ def test_import_edit_readback_restore_preview_and_capacity(tmp_path):
             await raw.close()
         assert_reaped(session)
         assert raw.status().state == "stopped"
+    asyncio.run(run())
+
+
+def test_point_color_range_zero_preview_has_no_scope_data(tmp_path):
+    async def run():
+        raw, _, children, files = await create(tmp_path, point_color_range=True)
+        try:
+            handle, snapshot = await raw.open_raw("pixel", files[0])
+            frame = await raw.request_preview(handle, snapshot.revision, point_color_range_index=0)
+            assert frame.point_color_range_index == 0
+            assert frame.scope_data is None
+            assert children[0].preview_arguments[-1]["point_color_range_index"] == 0
+        finally:
+            await raw.close()
     asyncio.run(run())
 
 
@@ -2538,11 +2569,13 @@ def test_image_validation_cancel_is_owned_and_next_preview_waits(tmp_path, monke
 
 @pytest.mark.parametrize("invalid", ["base64", "mime", "metadata", "missing", "multiple", "id", "dimensions",
                                    "histogram_missing", "histogram_bins", "histogram_negative", "histogram_float",
-                                   "histogram_overflow",
+                                   "histogram_overflow", "waveform_missing", "waveform_prefix", "waveform_length",
+                                   "waveform_padding", "waveform_non_ascii", "waveform_character", "waveform_whitespace",
+                                   "waveform_type", "waveform_text_type", "waveform_order",
                                    "truncated", "crc", "trailing", "huge", "structured"])
 def test_png_response_validation(invalid):
     result = image_result()
-    image, text = result["content"]
+    image, text = result["content"][:2]
     if invalid == "base64": image["data"] = "!@#="
     elif invalid == "mime": image["mimeType"] = "image/jpeg"
     elif invalid == "metadata": text["text"] = "x" * (module.MAX_METADATA_BYTES + 1)
@@ -2555,6 +2588,16 @@ def test_png_response_validation(invalid):
     elif invalid == "trailing": image["data"] = base64.b64encode(png() + b"junk").decode()
     elif invalid == "huge": image["data"] = "a" * (module.MAX_BASE64_CHARS + 1)
     elif invalid == "structured": result["structuredContent"] = {}
+    elif invalid == "waveform_missing": result["content"].pop()
+    elif invalid == "waveform_prefix": result["content"][2]["text"] = "wrong:" + result["content"][2]["text"].split(":", 1)[1]
+    elif invalid == "waveform_length": result["content"][2]["text"] = result["content"][2]["text"][:-4]
+    elif invalid == "waveform_padding": result["content"][2]["text"] = result["content"][2]["text"][:-1] + "="
+    elif invalid == "waveform_non_ascii": result["content"][2]["text"] = result["content"][2]["text"][:-1] + "é"
+    elif invalid == "waveform_character": result["content"][2]["text"] = result["content"][2]["text"][:-1] + "!"
+    elif invalid == "waveform_whitespace": result["content"][2]["text"] = result["content"][2]["text"][:-1] + " "
+    elif invalid == "waveform_type": result["content"][2]["type"] = "image"
+    elif invalid == "waveform_text_type": result["content"][2]["text"] = None
+    elif invalid == "waveform_order": result["content"][1], result["content"][2] = result["content"][2], result["content"][1]
     elif invalid.startswith("histogram_"):
         metadata = json.loads(text["text"])
         if invalid == "histogram_missing": metadata.pop("histogram")
@@ -2578,7 +2621,7 @@ def test_max_sample_histogram_fits_existing_preview_metadata_limit():
     text["text"] = json.dumps(metadata, indent=2)
     assert len(text["text"].encode("utf-8")) < module.MAX_METADATA_BYTES
     validated = _validate_png(result, 1, 1024)
-    assert len(validated[4]) == module.HISTOGRAM_BYTES
+    assert len(validated[4].histogram) == module.HISTOGRAM_BYTES
 
 
 def test_histogram_validator_does_not_recheck_native_bin_sum():
@@ -2588,7 +2631,35 @@ def test_histogram_validator_does_not_recheck_native_bin_sum():
     metadata["histogram"]["samples"] = 191
     text["text"] = json.dumps(metadata)
     validated = _validate_png(result, 1, 1024)
-    assert int.from_bytes(validated[4][-4:], "little") == 191
+    assert int.from_bytes(validated[4].histogram[-4:], "little") == 191
+
+
+def test_special_whole_preview_requires_two_contents_and_does_not_retain_scope():
+    result = image_result()
+    result["content"].pop()
+    validated = _validate_png(result, 1, 1024, include_scope=False)
+    assert validated[4] is None
+    result["content"].append({"type": "text", "text": module.WAVEFORM_PREFIX + base64.b64encode(bytes(module.WAVEFORM_BYTES)).decode("ascii")})
+    with pytest.raises(LightCraftError, match="^lightcraft_invalid_preview$"):
+        _validate_png(result, 1, 1024, include_scope=False)
+
+
+@pytest.mark.parametrize(("metadata_key", "metadata_value", "argument"), [
+    ("pointColorRangeIndex", 0, {"point_color_range_index": 0}),
+    ("sharpenPreview", "grayscale", {"sharpen_preview": "grayscale"}),
+])
+def test_overlay_whole_preview_requires_two_contents(metadata_key, metadata_value, argument):
+    result = image_result()
+    waveform = result["content"].pop()
+    text = result["content"][1]
+    metadata = json.loads(text["text"])
+    metadata[metadata_key] = metadata_value
+    text["text"] = json.dumps(metadata)
+    validated = _validate_png(result, 1, 1024, include_scope=False, **argument)
+    assert validated[4] is None
+    result["content"].append(waveform)
+    with pytest.raises(LightCraftError, match="^lightcraft_invalid_preview$"):
+        _validate_png(result, 1, 1024, include_scope=False, **argument)
 
 
 def test_png_pixel_bounds_before_load_and_encoded_limit(monkeypatch):

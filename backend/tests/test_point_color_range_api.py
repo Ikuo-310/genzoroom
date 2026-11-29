@@ -144,7 +144,7 @@ def test_whole_rejects_mismatched_range_metadata(actual):
         meta['pointColorRangeIndex'] = actual
     result['content'][1]['text'] = json.dumps(meta)
     with pytest.raises(LightCraftError, match='lightcraft_invalid_preview'):
-        _validate_png(result, 1, 1024, point_color_range_index=0)
+        _validate_png(result, 1, 1024, point_color_range_index=0, include_scope=False)
 
 
 def test_region_rejects_wrong_and_unexpected_range_metadata():

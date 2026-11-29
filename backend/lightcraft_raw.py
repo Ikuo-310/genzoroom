@@ -33,6 +33,9 @@ MAX_BASE64_CHARS = 4 * ((MAX_IMAGE_BYTES + 2) // 3)
 MAX_METADATA_BYTES = 16 * 1024
 HISTOGRAM_BINS = 256
 HISTOGRAM_BYTES = (4 * HISTOGRAM_BINS + 1) * 4
+WAVEFORM_PREFIX = "genzoroom-waveform-v1:"
+WAVEFORM_BASE64_CHARS = 65_536
+WAVEFORM_BYTES = 49_152
 MAX_PATCH_BYTES = 64 * 1024
 MAX_SETTINGS_BYTES = 256 * 1024
 MAX_EDITS = 256
@@ -82,6 +85,12 @@ class DevelopSnapshot:
 
 
 @dataclass(frozen=True)
+class PreviewScopeData:
+    histogram: bytes = field(repr=False)
+    waveform: bytes = field(repr=False)
+
+
+@dataclass(frozen=True)
 class PreviewFrame:
     handle: RawHandle
     revision: int
@@ -101,7 +110,7 @@ class PreviewFrame:
     interaction_sequence: int | None = None
     point_color_range_index: int | None = None
     sharpen_preview: str | None = None
-    histogram_data: bytes | None = field(default=None, repr=False)
+    scope_data: PreviewScopeData | None = field(default=None, repr=False)
 
     @property
     def crop_display(self):
@@ -569,16 +578,19 @@ def _validate_png_body(data, width, height, max_side):
         raise ValueError() from None
 
 
-def _validate_png(result, photo_id, max_side, kind="after", before_fingerprint=None, geometry=None, quality=None, frame_only=False, point_color_range_index=None, sharpen_preview=None):
+def _validate_png(result, photo_id, max_side, kind="after", before_fingerprint=None, geometry=None, quality=None, frame_only=False, point_color_range_index=None, sharpen_preview=None, include_scope=True):
     try:
         content = result["content"]
-        if len(content) != 2 or any(not isinstance(c, dict) for c in content):
+        expected_content_count = 3 if include_scope else 2
+        if len(content) != expected_content_count or any(not isinstance(c, dict) for c in content):
             raise ValueError()
         images = [c for c in content if c.get("type") == "image"]
         texts = [c for c in content if c.get("type") == "text"]
-        if len(images) != 1 or len(texts) != 1 or "structuredContent" in result:
+        if len(images) != 1 or len(texts) != expected_content_count - 1 or "structuredContent" in result:
             raise ValueError()
-        image, text = images[0], texts[0].get("text")
+        image, text = content[0], content[1].get("text")
+        if image.get("type") != "image" or content[1].get("type") != "text":
+            raise ValueError()
         data = image.get("data")
         if image.get("mimeType") != "image/png" or not isinstance(data, str) or \
                 not data or len(data) > MAX_BASE64_CHARS or not isinstance(text, str) or \
@@ -619,6 +631,20 @@ def _validate_png(result, photo_id, max_side, kind="after", before_fingerprint=N
                 raise ValueError()
             bins.extend(values)
         histogram_data = struct.pack("<1025I", *bins, samples)
+        scope_data = None
+        if include_scope:
+            waveform_text = content[2].get("text")
+            if content[2].get("type") != "text" or not isinstance(waveform_text, str) or \
+                    not waveform_text.startswith(WAVEFORM_PREFIX):
+                raise ValueError()
+            encoded_waveform = waveform_text[len(WAVEFORM_PREFIX):]
+            if len(encoded_waveform) != WAVEFORM_BASE64_CHARS or not re.fullmatch(
+                    rf"[A-Za-z0-9+/]{{{WAVEFORM_BASE64_CHARS}}}", encoded_waveform):
+                raise ValueError()
+            waveform_data = base64.b64decode(encoded_waveform, validate=True)
+            if len(waveform_data) != WAVEFORM_BYTES:
+                raise ValueError()
+            scope_data = PreviewScopeData(histogram_data, waveform_data)
         if point_color_range_index is not None and (type(metadata['pointColorRangeIndex']) is not int
                 or metadata['pointColorRangeIndex'] != point_color_range_index):
             raise ValueError()
@@ -647,7 +673,7 @@ def _validate_png(result, photo_id, max_side, kind="after", before_fingerprint=N
         if frame_only and (metadata.get("quality") != "full" or metadata.get("kind", "after") != "after"):
                 raise ValueError()
         raw, w, h = _validate_png_body(data, w, h, max_side)
-        return raw, w, h, metadata, histogram_data
+        return raw, w, h, metadata, scope_data
     except Exception:
         # Never retain a Pillow/upstream exception (or its image/path-bearing traceback).
         raise LightCraftError("lightcraft_invalid_preview") from None
@@ -670,7 +696,7 @@ def _validate_crop_png(result, photo_id, max_side, quality, expected):
         normalized = {k:v for k,v in meta.items() if k not in extras} | {'previewContract':1,'mode':'whole'}
         replacement = {'type':'text','text':json.dumps(normalized)}
         validated = _validate_png({**result,'content':[replacement if c is text else c for c in result['content']]},
-                                 photo_id, max_side, quality=quality)
+                                 photo_id, max_side, quality=quality, include_scope=False)
         return (*validated[:3], meta, validated[4])
     except Exception:
         raise LightCraftError('lightcraft_invalid_preview') from None
@@ -686,7 +712,7 @@ def _validate_simple_crop_png(result, photo_id, max_side, expected):
             raise ValueError()
         replacement = {'type': 'text', 'text': json.dumps(meta)}
         validated = _validate_png({**result, 'content': [replacement if c is text else c for c in result['content']]},
-                                  photo_id, max_side, frame_only=True)
+                                  photo_id, max_side, frame_only=True, include_scope=False)
         meta.update(canonicalGeometry=expected['canonicalGeometry'], bitmapSpace='oriented-warped-unstraightened-flipped')
         return (*validated[:3], meta, validated[4])
     except Exception:
@@ -3263,11 +3289,13 @@ class LightCraftRawSession:
                             _validation_job=(_validate_png, (result, photo.photo_id, ticket.max_side, ticket.kind,
                                 photo.before_fingerprint, geometry,
                                 ticket.quality if ticket.adaptive and not frame_only else None,
-                                frame_only, ticket.point_color_range_index, ticket.sharpen_preview)))
+                                frame_only, ticket.point_color_range_index, ticket.sharpen_preview,
+                                crop_expected is None and ticket.point_color_range_index is None
+                                    and ticket.sharpen_preview is None)))
                     validation_ms = (monotonic() - validation_started) * 1000
                     del result
                     data, w, h = image[:3]
-                    metadata, histogram_data = image[3:5]
+                    metadata, scope_data = image[3:5]
                     if ticket.kind == "before" and metadata is not None:
                         photo.before_fingerprint = metadata["beforeFingerprint"]
                     actual_quality = "full" if frame_only or simple_crop else ticket.quality
@@ -3298,7 +3326,7 @@ class LightCraftRawSession:
                                              interaction_sequence=ticket.interaction_sequence,
                                              point_color_range_index=ticket.point_color_range_index,
                                              sharpen_preview=ticket.sharpen_preview,
-                                             histogram_data=histogram_data)
+                                             scope_data=scope_data)
                         if ticket.kind == "before":
                             self._before_cache = frame
                         ticket._finish(frame)
