@@ -260,10 +260,138 @@ managed patchは`native/lightcraft/patches/0001-v0.20.0-whole-frame.patch`。18�
 
 工程ごとのテスト件数は各実装報告に従い、異なるコード状態の件数を合算しない。実Native Region試験成功、Histogram関連focused test／Backend・Frontend focused test成功、manifestとpatch digest整合を確認済み。Windows Desktop実機はユーザー確認済み。Docker関連回帰テスト成功、Dockerコンテナ上の実行確認は未実施。SQLite Smoke Testの既存失敗はP1対象外。旧Recipe単体保存廃止に伴う旧エラーコードの残存表示分岐は今回の修正対象外。
 
-### 13.2 P2 — 記録欄
+### 13.2 P2-0 — 調査基準と設計判断（2026-11-29）
 
-- 実装commit／日付：未記入。
-- Waveform／RGB Parade／Vectorscope実装範囲：未記入。
-- ChromaForge由来コードとattribution：未記入。
-- 性能計測と集計・scale仕様：未記入。
-- テスト・実機確認・残件：未記入。
+GenzoRoomの調査基準は `main` の `1f20eb14de898710aa9d1892f38f4406517ca8e9`。作業開始時のツリーはclean。§1〜§12はP0の履歴、§13.1はP1完了時の仕様として参照した。[v0.20移植計画](LIGHTCRAFT_V020_UPGRADE_PLAN.md)と[更新ガイド](UPDATE_GUIDE.md)に沿い、現行[manifest](../../../native/lightcraft/manifest.json)のLightCraft v0.20.0、固定commit `192ff72923c39e6623f2c7ff67ab3a119deb8071`、active patchのSHA-256 `4201676eacbd2ffb91ef78da675cad06e36ba38abf3064579f62b666f89864d0`を照合した。ローカル参照checkoutのHEADと改行を正規化した全差分は、固定commitと正式patchに一致した。ChromaForgeは `fd826150273fd0147389038fe69433e03a1e6978` のファイルを直接確認した。以下の「推奨」は後続工程向けの設計で、ソース確認、推論、実機未確認を区別する。
+
+| 論点 | ChatGPT提示候補 | Codexの評価と推奨 |
+|---|---|---|
+| 集計位置 | Wholeの現像済みRGBA8 | 採用。共有 `ui.render` に処理を置き、PNGのheadless `render_preview` からだけ有効化する。共有ヘルパー全体に追加すると `render_photo` やRegion等にも契約が波及する。 |
+| 集計仕様 | 規則格子、RGBの3面、約100万サンプル | 採用。幅128未満で固定格子に空白列が出る点と、極端な縦横比で一律のstrideが各軸の情報を落とす点を考慮し、軸別サンプル数と狭幅列の展開を定義する。 |
+| MCP | WFM Base64を第三のcontentへ | 採用。既存のJSON textとは異なる固定接頭辞を持つ標準text contentを使う。内部側の一時値は既存metadataから取り除いてからシリアライズする。24 MiB枠を維持できる。 |
+| HTTP | 同じbody内にPNG・Histogram・WFM | 採用。専用MIMEと `X-Raw-Png-Bytes` で境界を確定する。通常は3領域、特殊表示はPNG領域だけとし、要求と既存echoから判定する。 |
+| 採用と描画 | P1の保持経路、Canvas 2D | 採用。HistogramとWFMを一対で扱い、既存の採用・復元箇所を追随する。表示補正はCanvas用に計算する。操作、初期scale、保存動作は§13.9で仕様確定を待つ。 |
+
+### 13.3 Native集計
+
+**確認済みの事実。** managed版の `crates/mcp/src/headless.rs::Headless::call` の `ui.render` 分岐（337行付近）は、`Session::render_job` → `job.run()` → `session.accept(&render)` → `render.rendered` → `write_image` と進む。CPU pipelineとGPU出力は `crates/pipeline/src/lib.rs::Rendered.image: Rgba8` に収束する。CPUとGPUの実装が持つdeep出力とは別に、ここで使うのは既存の表示用8-bit画像。RGBA8は `crates/raster/src/lib.rs` の `get(x,y)` で参照できる。`as_bytes()` は `Vec<u8>` を生成するので、全画素の複製を避ける集計には使わない。根拠は固定版の [Engine render](https://github.com/storytold/lightcraft/blob/192ff72923c39e6623f2c7ff67ab3a119deb8071/crates/engine/src/media/render.rs)、[CPU pipeline](https://github.com/storytold/lightcraft/blob/192ff72923c39e6623f2c7ff67ab3a119deb8071/crates/pipeline/src/lib.rs)、[GPU render](https://github.com/storytold/lightcraft/blob/192ff72923c39e6623f2c7ff67ab3a119deb8071/crates/gpu/src/render.rs)、[正式patch](../../../native/lightcraft/patches/0001-v0.20.0-whole-frame.patch)。
+
+| 経路 | ソース確認と集計方針 |
+|---|---|
+| 通常Whole | RAW／非RAWは同じ出口。Beforeは既存 `before`、品質は `draft()/Full` の分岐を経る。全組み合わせで出力済みRGBA8を集計する。 |
+| 操作専用Draft | Curve（通常／Targeted）、Mixer、Point ColorはBackendから同じ `render_preview` へ到達する。Point Colorの範囲表示付きだけを省略する。 |
+| Region用Whole | Whole Surfaceの取得は `render_preview`。タイルとplanは `render_region_preview` → `ui.region` の独立経路で、タイルが範囲表示付きでもWFMを付けない。 |
+| 特殊Whole | `crop_edit == true`、`sharpen_preview.is_some()`、`point_color_range_index.is_some()` を集計前に判定できる。index 0も省略対象。Native既存Histogram metadataは維持し、P2のHTTPではScope領域を送らない。 |
+| 共有呼び出し | `crates/mcp/src/tools.rs::call_tool` の `render_preview` 分岐は `render_photo` ヘルパーに委譲する。`render_photo` 公開toolも同じヘルパーを呼び、`ui.render` はRemote GUI側の `crates/ui-egui/src/control.rs` にも実装がある。PNGかつheadlessの `render_preview` 専用の内部引数をヘルパー経由で渡す。JPEG変換、直接の `ui.render`、Remote GUI、公開 `render_photo`、Screenshotは既存出力を維持する。 |
+
+**ソースからの推論。** PNG書き込み前の `&img` はCPU/GPUのいずれでも既に利用可能で、ピクセルの追加コピー・デコード・現像を伴わない。通常Wholeの全採用候補で先に集計しておけば、Histogram表示中も切替時に通信や現像が不要になる。同じNative toolを利用する縮小サムネイルや開発診断も通常Wholeとして集計される。まずこの負荷を測り、選択時集計やGPU集計は測定で必要性が判明した場合に検討する。Engineの現像処理、StageCache、GPU shaderは対象外。
+
+**ChromaForgeの確認結果。** Rasterの `bump_wave` と `Histogram::of_srgb8_covered` はLuma/R/G/B各128×64、u16飽和で、strideは `ceil(sqrt(pixelCount / 1,000,000))`、横列は `floor(i * 128 / samplesAcross)`、階調は `floor(v * 64 / 256)`。任意のcoverage maskを利用できる。eguiの `waveform_tracks` はR/G/Bのみを選ぶ。関連テストは `the_waveform_places_tones_by_column`（左右、チャンネル、サンプル合計、pack round-trip）、`an_hdr_waveform_tops_out_at_sdr_white`、`a_flat_photo_draws_an_even_waveform_whatever_its_width`（300/517/1000pxの均一輝度）。P2ではWFM用Luma面・HDR専用ルート・coverage maskの追加は不要と判断した。現行PNGに現れる画素を数えるので、黒い補正境界も含まれる。根拠は [Raster集計とテスト](https://github.com/emmertex/chromaforge/blob/fd826150273fd0147389038fe69433e03a1e6978/crates/raster/src/histogram.rs#L616) と [egui描画とテスト](https://github.com/emmertex/chromaforge/blob/fd826150273fd0147389038fe69433e03a1e6978/crates/ui-egui/src/panels/histogram.rs#L544)。
+
+**推奨集計。** 有効なRGBA8サイズを `w,h > 0` とする。 `nx = min(w, 1024)`、`ny = min(h, floor(1_000_000 / nx))` を用い、各軸のサンプル位置を `floor((2*i+1)*w/(2*nx))`、`floor((2*j+1)*h/(2*ny))` とする。中央取りの規則格子で、正方形2048pxでも100万点以内。細長い画像でも短辺を独立に維持できる。広い画像では列 `floor(i*128/nx)` へ加算する。 `nx < 128` ではi列に一度集計し、出力列cに `floor((2*c+1)*nx/256)` の集計列を最近傍で展開する。1px幅なら全出力列が同じ分布になる。この場合に出力列の和が元画素数を超えるのは表示幅を埋める仕様である。各RGB値の `v >> 2` を階調binとし、alphaは重みに使わない。カウンターは飽和加算。固定サイズの出力は、R/G/B → 左から右の列 → 黒から白のlevelの順にlittle-endian u16を連結する。セル先頭は `2 * ((plane*128 + col)*64 + level)`。計24,576セル、49,152 bytes。小画像、両方向の極端なアスペクト比、階調境界、通常境界内での加算、飽和helper、byte orderをA1で検証する。規則格子の周期模様への偏りやDraftとFull間の見え方はDで確認する。
+
+### 13.4 Native MCPとBackend
+
+**確認済みの事実。** `ToolResult.content` は `Vec<Value>`。`tools.rs::image_result`（565行付近）はPNGの一時ファイルを読み、PNGのままなら再デコードせず、imageとJSON metadata textをこの順で生成する。RegionとScreenshotもこの関数を共有する。`backend/lightcraft_mcp.py::call_tool_result` はtoolの包絡、`isError` とcontent配列を扱う。Wholeは24 MiB、Region renderは13 MiB、他のRPCは原則1 MiBのline上限。 `lightcraft_runtime.py` の子プロセスのreader limitは24 MiB。 `lightcraft_raw.py` のPNG上限は17 MiB、metadataはUTF-8で16 KiB。
+
+**推奨MCP契約。** headlessの通常 `render_preview` PNGに限り、成功contentを順に① `type:image`・`mimeType:image/png`、② `type:text`・既存JSON、③ `type:text`・厳密な `genzoroom-waveform-v1:` 接頭辞に続く標準Base64とする。Base64は65,536 ASCII文字、末尾paddingなし。特殊Wholeは①②のみ。応答エラー、Region、他toolは既存と同じ。 `ui.render` の内部応答が `Value` なので、集計結果を既存 `base64_encode` で一度符号化し内部キーで渡し、`render_photo` はキーを取り出して一般metadataから除去した上で、`image_result` 成功時だけ末尾へ追加する。この接続なら共有 `image_result`、Backend trait、Remoteのprotocolを変更する必要がない。PNG封筒最大時のBase64は23,767,724 bytes。metadata自身16,384 bytesとWFMの65,536 bytesを加えた段階で、24 MiBまで1,316,180 bytesあり、さらに接頭辞、JSON包絡・metadata二重エスケープの余裕がある。実binaryの最大付近の出力をA3で検証する。
+
+**Backend接続。** PNG・metadata・Scopeの検証は `lightcraft_raw.py::_validate_png`。通常は3要素、特殊は2要素を期待し、metadataは第2要素、WFMは第3要素のtype／接頭辞／文字長／厳格Base64／復号後固定長を検査する。メタデータのstrict keys、photo id、Before fingerprint、quality、frame geometry、PNG検査は維持する。Scopeは通常だけ `PreviewScopeData(histogram: bytes, waveform: bytes)` として `PreviewFrame`（85行付近）に保持する。Native既存Histogramは数値・サイズを基本検証し、通常で4,100 bytesへpackする。WFMのセル合計、Histogramとの対応、現像画素と集計の再比較はBackendで行わない。失敗は既存 `lightcraft_invalid_preview`。現行ログの世代・サイズ・時間は活用できる。追加する場合もScopeサイズや失敗段階までとし、生データの記録は不要。
+
+| 現行呼び出し／検証境界 | P2の追随 |
+|---|---|
+| `_image` の既定の `_validate_png` と `_render_loop` 内の明示validation job（3118、3261行付近） | Whole用の期待Scope有無をticketから渡す。 `_raw_preview` はtool responseを渡すだけで済む。Curve／Mixer／Point Colorは同じ `request_preview` → worker → `PreviewFrame` を使用する。 |
+| `_validate_crop_png` と `_validate_simple_crop_png`（656、679行付近） | 現行はmetadataを抜き差ししてWhole validatorに委譲する。特殊フラグを明示し、metadata位置の共有、正規化済みmetadataとPNGの検証を保つ。詳細Crop分岐とv0.20のsimple Crop分岐を個別に確認する。 |
+| `test_lightcraft_raw.py`、`test_raw_adaptive_preview.py`、`test_raw_before.py`、`test_point_color_range_api.py` | 直接検証／monkeypatch箇所と共通image fixtureを追随する。 `geometry_regression_probe.py` と `region_c3_baseline.py` も内部validator利用者で、旧4要素unpackが残っている。触れる際に現行の戻り値へ揃える。 |
+| `_validate_png_body` とRegionの検証 | PNG本体のsignature、CRC、終端、寸法、Pillow decodeを共有。Regionのmetadata／MIME／独自エラーと上限は維持し、Scopeを参照させない。 |
+
+Base64デコードで49,152 bytesを一度確保し、通常フレームに4,100 bytesと対で持つ。既存のvalidation workerとticketの生存期間に従い、採用・discard・generation変更・closeを越えて別所有のキャッシュを持たない。縮小サムネイル、診断がPNGを取り出す箇所は `PreviewFrame.data` を引き続き使える。
+
+**artifact。** `render_preview` の `_meta["genzoroom.waveformContract"] = 1` とschema説明、manifest／receiptの `waveformContract: 1` を推奨する。`histogramContract: 1` はNative既存metadataの識別に残す。 `native/lightcraft/build.py` のmanifest・`probe_whole_frame`・`probe_whole_bytes`・receipt生成・再照合を追随し、スキーマだけでなく実binaryのcontent要素数（通常3／特殊2）、固定長、既存PNGとRegionを確認する。 `backend/lightcraft_artifact.py` のmanifest・receiptの完全照合、`lightcraft_raw.py` のRAW入場判定を追随する。既存 `sync_identity.py` はversion／commitだけを出力するため、再生成しても今回はFrontend identityに差分が出ない。新旧の対応はartifactの整合で判断し、画像ごとの追加handshakeは不要。各Native工程は固定HEADとの差分を正式full-index/LF patchに再生成し、manifestのtargets・集計行数・SHA-256を更新する。実EXE SHA-256／receipt発行はA3のprobe成功後とする。
+
+### 13.5 Windows Whole HTTP契約
+
+**確認済みの事実。** `backend/windows_raw_api.py::_preview_response`（1285行付近）は通常の `_preview` とCurve／Mixer／Point Colorの画像応答を共通化し、所有、revision、kind、特殊表示echoを確認している。 `frontend/src/rawApi.ts::rawPreview`（791行付近）はこれらの応答のMIME・identity・geometry・PNGを検証し、`readBounded` を使用する。Regionには別入口と別MIME検証がある。
+
+**推奨HTTP契約。** HTTP 200のWhole専用MIMEを `application/vnd.genzoroom.raw-preview-v1` とし、`X-Raw-Png-Bytes` に正の10進整数でPNG領域の長さ `n` を送る。通常と特殊でMIMEを揃え、Scopeの有無は要求と検証済みのmode／overlay echoで決める。応答形式のversionを既存geometry契約番号と共用しない。現在のidentity／revision／sequence／serial／geometry／kind、`Cache-Control: no-store`、204とエラー応答を維持する。
+
+| 領域 | 位置・サイズと形式 |
+|---|---|
+| PNG | `[0,n)`。PNGのバイト列をそのまま格納。 `n <= 17 MiB`。 |
+| Histogram | 通常のみ `[n,n+4100)`。R/G/B/Luma各256 binsとsamplesの順、little-endian u32。 |
+| WFM | 通常のみ `[n+4100,n+53252)`。R/G/B 3面、128×64、little-endian u16。 |
+
+通常body上限は17,879,044 bytes、特殊上限は17,825,792 bytes。 `maxImageBytes` の17 MiBはPNGの上限として維持する。Backendは通常で既存 `_ImageResponse` に3領域を一回結合して渡し、特殊は元のPNG bytesを渡す。最大でPNGと同程度の一時コピーが増えるが、`_hold_image_response` によるclose／lease／送信timeoutの既存境界をそのまま使える。計測で応答生成やピークメモリに問題が出た場合は、同じleaseを持つ分割送信を検討する。新しいstreaming実装は初期工程に含めない。
+
+Frontendはステータス・MIME・identityに続いてPNG長と期待される総長を検証し、その期待長を `readBounded` の上限にする。完了時は長さの完全一致、PNG sliceの既存signatureチェックと、応答寸法の既存上限・geometry照合を行い、PNG範囲だけから `image/png` のBlobを生成する。 `DataView` を使ってlittle-endianで読み、Scopeの小さい独立バッファ／型付き配列として保持する。Scopeが元のHTTPバッファ全体を参照し続ける形は避ける。 `Content-Length` の有無に依存せず検証できる。旧 `X-Raw-Histogram-Format`／`X-Raw-Histogram`、Base64処理、テストfixtureは撤去する。PNG末尾への独自chunk追加、P3用の予約領域、旧HTTP形式対応は不要。P3で必要になれば新たなbody versionを定義する。
+
+| HTTP／診断の利用箇所 | 追随範囲 |
+|---|---|
+| `rawApi.ts::rawPreview` と利用者 | `useRawDocument.ts`、`rawRecipeSave.ts` の各操作、`rawRegionDelivery.ts` のWhole取得は共通parser経由。 `rawApi.test.ts`、`rawGeometryApi.test.ts`、`test_windows_raw_api.py`、各操作APIのfixtureを追随する。 |
+| `backend/raw_diagnostics.py`、`raw_preview_sequence.py`、`frontend/src/rawDiagnostics.ts`、`rawViewerBenchmark.ts` | 独立した開発用endpointとPNG／JSON契約。 `raw_preview_sequence.py` は通常WholeのNative・検証時間を取り込むが、HTTPへは `frame.data` を送る。既存 `payloadBytes` はそのendpointのPNG量として維持。編集用 `rawApi.ts` の `preview.received` をPNG量とHTTP総量の計測に活用する。 |
+| `native/lightcraft/raw_preview_smoke.py`、`frontend/scripts/benchmark-*.mjs`、Release Smoke | Native Smokeはadapter／Frontendテストと開発診断を利用する。調査したスクリプトに編集用Whole body／旧Histogramヘッダーを直接読む箇所は見つからなかった。Regionの `rawRegion`、専用PNG／plan JSON、JPEG処理は既存契約。 |
+
+### 13.6 Frontendの同期とUI
+
+**現行ソースと推奨する引き継ぎ。** `RawFrame`、`useRawDocument.ts` のRawState・Before・Curve baseline、`rawRegionOverlay.ts` の `RawWholeSurface` に同じ小さな `RawPreviewScopes`（既存 `Histogram` とWFM）を渡す。RAWで使われる `scopeHistogram` を対の `scopeData` に置き換える。データの所有は採用済みのRawState／Whole Surface、更新条件は既存generation、documentToken、revision、sequence、geometry、URL所有とdecode後の確認に従う。表示項目の選択はこの採用に関与しない。
+
+| 表示経路 | 採用・保持条件 |
+|---|---|
+| 通常After Draft／Full | `useRawDocument.ts::renderPreview`（443行付近）で画像採用と同時に対を渡す。画質とrevisionの既存判定を維持する。 |
+| Before／After、Backslash | `ImageViewer.tsx` の `showBeforeAdjustments` を `AnshitsuPage.tsx` が受ける。Beforeは一致するready frameの対、未着時はScopeを空にするというP1の挙動を維持する。解除後はAfterへ戻す。 |
+| Curve／Targeted Curve Draft | 既存の `curvePreview` で対を採用。cancel／終了の `settleCurvePresentation` ではbaselineの画像に同伴する対を復元する。baselineが存在する場合、欠損した対を現在の別画像から補わない。 |
+| Mixer／Point Color Draft | `mixerPreview` と `pointColorPreview` のgesture／sequence確認の後で対を採用。範囲表示付きのPoint Colorは直前の通常の対を保持する。採用前後のguardと予約済みPreviewとの競合対策を再利用する。 |
+| Region用Whole Surface | `rawRegionOverlay.ts` のWhole candidate採用（202行付近）で対を渡し、`AnshitsuPage.tsx` はViewerと同じ `selectRawRegionDisplay` のWholeを優先する。Regionタイル単体にはScopeを持たせない。 |
+| Crop、シャープネス可視化、Point Color範囲表示 | 既存の同一画像・同一側の直前の通常データを対ごと保持する。通常表示の復元では採用済みの通常Surfaceまたは復元フレームの対へ戻す。特殊表示が最初なら空を表示する。既存のBefore／After・Crop・Regionの選択経路を使う。 |
+| 写真切替、遅着 | 現行のasset guard、operation／generationの採用、abort、decode後の再確認とURL釈放に従う。旧データを別写真へ復元しない。 |
+
+**UI案。** `AnshitsuPage.tsx` の既存Scope選択 `select` を使用し、WindowsのLightCraft編集でHistogram／Waveform／RGB Paradeを提供する。JPEG経路は `ImageViewer` の既存計算と `AssetHistograms`／`HistogramGraph` を維持し、Docker版ではHistogramを提示する。Scopeの高さと保存は `ScopeResizeHandle.tsx`／`scopeSizing.ts` の既存処理を使う。選択はRecipe／Historyに入れない。Histogram操作のRGB／Y Only／Normal／Expandedとテンキーの割当は `ScopePanel.tsx`・`editShortcuts.ts` を引き継ぐ。切替時にHistogramの操作値を失わないよう既存の状態所有者を維持する。追加ショートカットを採用する場合は、仕様確定後に中央registryと `formatShortcut` へ揃える。
+
+### 13.7 描画候補と性能測定
+
+**描画候補。** WFMはR/G/Bを1区画で重畳。ParadeはR/G/Bを同じ幅の3区画へ左から並べ、各区画が写真全幅に対応する。両方とも横軸は左端から右端、縦軸は下の黒0%から上の白100%。0／25／50／75／100%にグリッドと目盛り、Paradeはチャンネル名を表示する。画像行は `63 - level`。この割合は表示符号値で、HDR／シーン線形光／波形標準の基準値を校正するものではない。
+
+ChromaForgeではplaneごとに列総数 `T[c]` と非空列の平均 `M` を求め、補正密度を `d=count*M/T[c]` とする。空列は0。正の補正密度を昇順に並べ、`round(0.98*(N-1))` の値をpeakに使い、空集合または1未満は1。Linearは `clamp(d/peak,0,1)`、Logarithmicは `clamp(log1p(d)/log1p(peak),0,1)`。 `log1p` の比は上流の常用対数の比と同じ。候補の強調は正のセルに `min(1,0.05+0.85*s^0.8)` を適用し、空セルは0とする。上流TRACEの係数はR `(1,.24,.24)`、G `(.26,1,.30)`、B `(.30,.40,1)`。色は密度を掛けたRGBの成分ごとの飽和加算を候補にする。planeごとの正規化はWFMとParadeで共通にできるが、各色の強さを絶対サンプル数として横比較する用途には向かない。HistogramのNormal／Expandedはbinの表示上限を切り替える別操作で、WFMの縦軸やLinear／Logarithmicには適用しない。根拠は [HistogramScaleとrobust_peak](https://github.com/emmertex/chromaforge/blob/fd826150273fd0147389038fe69433e03a1e6978/crates/raster/src/histogram.rs#L174) と [TRACE・glow・waveform_image](https://github.com/emmertex/chromaforge/blob/fd826150273fd0147389038fe69433e03a1e6978/crates/ui-egui/src/panels/histogram.rs#L258)。
+
+**Canvas 2Dの推奨。** 128×64の密度画像を小Canvasに作り、表示側をCSSサイズとDPRに合わせた上で `drawImage` の線形補間で拡縮する。eguiの「透明alpha 0に加算色を入れる」表現をそのままCanvasに渡すと色が消えるので、空セルは黒として密度画像を不透明で作るか、有効なalphaの加算合成を使う。初期案は不透明な暗いプロット背景と明示的な色加算で、グリッド・目盛り・ラベルを別に重ねる。幅、高さ、DPRが変わった場合の再描画は画像の再取得や集計を必要としない。数式、軸方向、色の重なり、空データ、狭幅／リサイズをfocused testで扱う。具体的な操作は§13.9で確定する。
+
+**測定計画。** P1基準とP2候補で同じRAW／設定／サイズ／品質を使い、CPUと実DX12を分ける。GPU fallbackは別記する。複数回のwarmupを除いて中央値・p95を比較し、cold開始は別に記録する。代表サイズと上限2048、低／高entropy、操作中の連続Draftと確定Full、必要に応じてBeforeと特殊表示を含める。以下は手順であり、性能値は未測定。
+
+| 測定対象 | 取得方法 |
+|---|---|
+| WFM単体、Draft／Fullの追加時間 | A1の再現可能なRGBA fixtureをreleaseで繰り返す。Dでは同じ計測点を現像後RGBA8への集計の前後に限定して、Draft／Fullそれぞれで記録する。 |
+| Nativeの符号化・転送 | 集計とは別にWFMのpack／Base64およびMCPのJSON書き出し計時をfocused probeで取る。親側で送信からline受信／JSON decodeまでを比較し、Native側の計時との差を転送・親処理込みの観測として扱う。 `PreviewFrame.metrics.nativeMs` にはNative renderを含むので、WFM単体の時間には使わない。 |
+| Backend検証・HTTP生成 | 既存 `validationMs` と、必要時に `_preview_response` の結合前後の一時計装を使用。PNG／Scope／HTTP総サイズと最大応答時のメモリを記録する。 |
+| Frontend受信・デコード・描画 | `rawApi.ts` の受信debug計時に、必要な区間だけpayload分割／Scope decodeを足す。既存bitmap decode／採用の計時と、Canvasの密度画像生成・描画を別に測る。 |
+| Preview全体・常時計算 | 開発用RAW Preview Diagnostics／Viewer BenchmarkでNative／validation／Whole・Regionのベースラインを取り、通常編集の受信・adoption時刻でHTTP＋描画を含む差を比較する。Histogramを選んだままの連続編集でも追加負荷を測る。切替だけではリクエストが出ないことを確認する。 |
+
+現像・通信・操作待ちに対するp95とDraft採用頻度を見て、CPU常時計算を採用するか、具体的なボトルネックだけを改善するかを判断する。既存診断に足りない区間はprobeや一時的な計装で測り、恒久的な計測機能はこの設計の前提にしない。計測はサイズと時刻などのメタデータに限定する。
+
+### 13.8 ライセンスと工程
+
+**ソース確認。** 固定ChromaForgeの [LICENSE](https://github.com/emmertex/chromaforge/blob/fd826150273fd0147389038fe69433e03a1e6978/LICENSE) はMIT本文とLightCraft contributors、PhotoCraft contributors、project contributorsの著作権表示を収録する。[NOTICE](https://github.com/emmertex/chromaforge/blob/fd826150273fd0147389038fe69433e03a1e6978/NOTICE) はMITまたはGPL-3.0-or-laterの選択を説明し、別条件の対象を記載している。今回候補にした `crates/raster/src/histogram.rs::bump_wave` と `crates/ui-egui/src/panels/histogram.rs::waveform_image`、`waveform_tracks`、`TRACE`、`glow`、Rasterの `HistogramScale::height`、`robust_peak` に固有の別条件は見つからなかった。
+
+**採用時の扱い。** 実装では固定commit、元ファイル・関数、実際に持ち込んだ断片を記録し、直接移植または翻案する場合はMITを選択する。既存表示を保持し、関係するNOTICEの由来とMIT全文を追跡可能なファイルに収める。Native側は該当ソースとmanaged patch、Frontend側は翻案したソースを参照させる。Windowsは `desktop/packaging/collect_distribution_materials.py` のinventoryと `licenses/third-party` を利用し、現状のPython/npm/Cargo自動収集では拾われない手動由来コードの行とライセンスを配布物に追加する。対応ソースZIPにも含まれることを確認する。Frontendの翻案がDocker向けbundleに入る場合は同じ本文をDocker配布物にも収録する。Native EXEは現行Windows installerに同梱されず、managed EXEを別途配布する場合は該当表示をその配布にも添付する。実装を取り込む工程で表示を揃え、Fで記録を確定する。
+
+次表は後続のレビュー境界。各実装行は記載の変更とfocused checkをひとつのCommit／Pushにまとめ、差分レビュー完了後に次行へ進む。NativeのA1〜A3は各行で正式patch／manifest整合と既存identity生成結果を照合。A2でNative応答が先に変わり、B1では旧HTTP利用側がまだ残り、B2ではFrontendが旧応答を期待する。これらの境界では一時的な通常RAW Previewの動作不能を許容する。ステージ間の製品動作維持だけを目的とするshimは追加しない。
+
+| 工程・前提 | 目的・変更候補 | 禁止範囲・許容する中間状態 | focused testとCommit／Push完了条件 |
+|---|---|---|---|
+| **P2-A1**／P2-0 | Nativeの純粋CPU集計と固定長pack。 `crates/mcp/src/waveform.rs` 候補、`lib.rs`、単体テスト、管理情報。 | render／wire／Backend／Frontendの接続はA2以降。現行応答で動作。 | 左右とRGB、極値、幅1／128未満、縦横極端、格子上限、飽和、LE packing。固定upstreamからpatch適用・focused unit成功でA1の境界。 |
+| **P2-A2**／A1 | Headless WholeのPNG前集計とMCP content。 `headless.rs`、`tools.rs`、`tests.rs` と管理情報。 | Pipeline／GPU／Region／GUI controlは維持。旧adapterは通常の第三contentを拒否し得る。 | 合成通常Before／AfterとDraft／Full、特殊3種、Region・render_photo・JPEGへの波及がないこと。contentの位置と長さをNativeテストで確定してA2の境界。 |
+| **P2-A3**／A2 | schema marker・artifact gateと実Native。 `tools.rs`、`manifest.json`、`build.py`、`lightcraft_artifact.py` と関連fixture。必要に応じRAW入場のmarker判定。 | PreviewデコードはB1。旧EXEを既定に戻す互換経路を設けない。 | clean固定sourceへのpatch、locked build、実EXEのschema、通常／特殊／Region、最大付近のline、SHA-256／receipt、receipt不一致拒否。検証済みEXE／receiptはGit外でA3の境界。 |
+| **P2-B1**／A3 | MCP復号、ticket基準の期待判定、`PreviewFrame` の対、Crop／probe利用者。 `lightcraft_raw.py`、必要最小限の `lightcraft_mcp.py`／`lightcraft_runtime.py`、関連fixture。 | PNG本体・Region・永続化を維持。旧HTTPが読む形との一時不一致を許容。 | `test_lightcraft_raw.py`、`test_lightcraft_mcp.py`、`test_raw_adaptive_preview.py`、`test_raw_before.py` の対象caseとCrop／overlay・Region境界。余分・欠落・誤種別・不正Base64・固定長、特殊省略と所有状態を確認してB1の境界。 |
+| **P2-B2**／B1 | Windows Whole HTTPの固定領域契約と旧ヘッダー撤去。 `windows_raw_api.py`、共通API fixtures。 | Region、独立診断、JPEG、Recipe／Historyを維持。旧Frontendで通常編集Previewが失敗し得る。 | `test_windows_raw_api.py` とCurve／Mixer／Point Color関連caseで通常／特殊、長さ／内容、204／lease／既存echoを確認してB2の境界。 |
+| **P2-C1**／B2 | `rawApi.ts` の受信・境界・PNG Blob・raw Scope対。 `rawApi.test.ts`、`rawGeometryApi.test.ts`、HTTP fixture。 | 表示同期はC2。C1中は画像が復旧してもHistogramが従来の参照箇所に表示されない状態を許容。 | MIME、PNGサイズ、過短／過長／誤境界、LE、特殊、204、Region parserをfocused検証。旧ヘッダーのパーサなしでC1の境界。 |
+| **P2-C2**／C1 | `useRawDocument.ts`、`rawRegionOverlay.ts`、`AnshitsuPage.tsx` の対の採用と保持。 | 描画・新UIはC3～C4。P1 Histogram表示を新契約で復旧させる。 | `AnshitsuRawPreview.test.tsx`、Region overlay/delivery、既存gesture fixtureで通常／Before／Backslash／Curve／Mixer／Point Color／Crop／シャープネス／遅着／切替を確認してC2の境界。 |
+| **P2-C3**／C2・描画仕様 | `WaveformGraph.tsx` 候補と必要最小限の密度描画ロジック、scope用スタイル。 | Paradeと選択UIはC4。C3時点は描画部品だけでもよい。 | 空、向き、密度正規化、飽和加算、DPR／リサイズをfocused検証。Histogramの挙動を維持してC3の境界。 |
+| **P2-C4**／C3・UI仕様 | 同じ描画をParadeに対応、`ScopePanel.tsx`／`AnshitsuPage.tsx` のselect、必要な翻訳・スタイル。 | Histogram固有操作、高さ、JPEG／Dockerを維持。未承認の新規キー・保存機能は追加しない。 | `ScopePanel.test.tsx`、Scope高さ、Parade順、切替時にfetchなし、RAW/JPEGの選択肢。型チェック・製品buildと合わせてC4の境界。 |
+| **P2-D**／C4 | Windows実機表示・§13.7の測定。既存診断とfocused probe。 | アイデア先行の最適化や本番デプロイは対象外。Desktop／ブラウザ手動確認は利用者。 | 実RAW／非RAW、CPU／利用可能なDX12、特殊復元、Region／Backslash／操作中の体感、Docker JPEGの対象回帰を記録。結果文書を更新する場合のみDとしてCommit／Push。 |
+| **P2-E**／D | 対象差分、failure境界、残リスクを完了監査し必要なFindingを修正。 | 全体監査や全suiteへの自動拡大は行わない。 | Findingごとに関連回帰、必要な型・build・diff check。修正単位でCommit／Pushしレビュー。Findingがなければ監査記録へ進む。 |
+| **P2-F**／E | 本記録へ実装・性能・実機確認結果を追記。必要な `docs/architecture.md`、更新ガイド、配布attributionを追随。 | READMEは完成確認後のユーザー影響に応じて日英同時。リリース指示なしにCHANGELOG確定はしない。 | 文書、リンク、契約・配布物と実装の一致、diff checkでFのCommit／Push。 |
+
+### 13.9 仕様確定事項と未確認事項
+
+**ユーザーと確定する項目。** Waveform／Paradeの初期scale、Linear／Logarithmicの提供と切替UI、RGB個別表示・強調調整の要否、色・グリッド・ラベルの仕上げ、選択とscaleをセッションや再起動を越えて保存するか、専用ショートカットを設けるか。C3／C4の着手前に該当仕様を確定する。P2-0の式と色は評価用の候補。Luma WaveformやHDR専用表示が必要になれば集計・色空間・転送の仕様を別途評価する。
+
+**未確認。** 実装後のNative schema／content、合成と実RAWでの集計、CPU／DX12性能、GPU fallback、周期模様・狭幅の目視、複数DPRでのCanvas品質、特殊表示終了とRegion表示の実機同期、Dockerコンテナ上のJPEG Histogram動作、最終的なpatch targets／digest／EXE SHA、実際の翻案範囲と配布notice。P2-0ではソース照合と設計のみを実施し、製品テスト・ビルド・Native実行・ブラウザ／Desktop操作・実測を行っていない。
