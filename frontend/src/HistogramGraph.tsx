@@ -25,8 +25,8 @@ export function HistogramGraph({ histogram, channels, yOnly, expanded }: Props) 
     [histogram, yOnly, expanded],
   );
 
-  return <div className="histogram-graph-wrap">
-    <svg className="histogram-graph" viewBox="0 0 256 128" preserveAspectRatio="none" role="img"
+  return <div className="histogram-graph-wrap histogram-graph-container">
+    <svg className="histogram-graph" viewBox="0 14 256 91.5" preserveAspectRatio="none" role="img"
       aria-label={t('workspace.histogramGraph')}>
       <rect className="histogram-background" x="0" y={BASELINE - PLOT_HEIGHT} width="256" height={PLOT_HEIGHT} fill="#000000" />
       <path className="histogram-gridline" d="M0 14.5H256 M0 59.5H256" />
