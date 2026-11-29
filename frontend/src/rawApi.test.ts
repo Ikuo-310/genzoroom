@@ -124,6 +124,21 @@ it('splits a binary Whole Preview into PNG and independently decoded scopes', as
   expect(frame.scopeData?.waveform.buffer.byteLength).toBe(49152);
   expect(frame.scopeData?.histogram.r.buffer.byteLength).toBe(1024);
 });
+it('rejects a PNG signature completed by the first Histogram byte', async () => {
+  const shortPng = png.subarray(0, 7);
+  const body = new Uint8Array([...shortPng, ...histogramBytes({ 0: 10 }), ...waveformBytes()]);
+  const res = response({}, shortPng, body);
+  expect(res.headers.get('content-type')).toBe('application/vnd.genzoroom.raw-preview-v1');
+  expect(res.headers.get('x-raw-png-bytes')).toBe('7');
+  expect(res.headers.get('x-raw-token')).toBe(doc.documentToken);
+  expect(res.headers.get('x-raw-generation')).toBe(String(doc.generation));
+  expect(res.headers.get('x-raw-revision')).toBe(String(doc.revision));
+  expect(res.headers.get('x-raw-serial')).toBe('3');
+  expect(body.length).toBe(7 + 4100 + 49152);
+  expect(body.subarray(0, 8)).toEqual(png);
+  vi.stubGlobal('fetch', vi.fn(async () => res));
+  await expect(rawPreview(doc, 3, new AbortController().signal)).rejects.toThrow();
+});
 it.each([
   { 'Content-Type': 'image/png' }, { 'X-Raw-Png-Bytes': '' }, { 'X-Raw-Png-Bytes': '0' },
   { 'X-Raw-Png-Bytes': '-1' }, { 'X-Raw-Png-Bytes': '1.5' }, { 'X-Raw-Png-Bytes': '1e2' },

@@ -928,7 +928,8 @@ export async function rawPreview(doc: RawDocument, serial: number, signal: Abort
       width, height, payloadBytes: bytes.length, responseWaitMs: responseStarted - started,
       bodyReadMs: performance.now() - responseStarted } }); } catch { /* Optional diagnostics. */ }
     check();
-    if (![137, 80, 78, 71, 13, 10, 26, 10].every((byte, index) => bytes[index] === byte)) throw new RawApiError('raw_invalid_response');
+    const pngBytes = bytes.subarray(0, pngLength);
+    if (![137, 80, 78, 71, 13, 10, 26, 10].every((byte, index) => pngBytes[index] === byte)) throw new RawApiError('raw_invalid_response');
     let scopeData: RawPreviewScopes | null = null;
     if (!specialWhole) {
       const scopesStart = pngLength;
@@ -941,7 +942,7 @@ export async function rawPreview(doc: RawDocument, serial: number, signal: Abort
       for (let index = 0; index < waveform.length; index++) waveform[index] = waveformView.getUint16(index * 2, true);
       scopeData = { histogram, waveform };
     }
-    return { blob: new Blob([bytes.subarray(0, pngLength)], { type: 'image/png' }), width, height, epoch, sequence,
+    return { blob: new Blob([pngBytes], { type: 'image/png' }), width, height, epoch, sequence,
       kind, quality, frame, cropDisplay, ...(rangeText === null ? {} : { pointColorRangeIndex: Number(rangeText) }),
       ...(activeInteraction ? { interactionId: activeInteraction.id, interactionSequence } : {}), ...(curvePoints ? { curvePoints } : {}),
       ...(kind === 'before' ? { key: doc.beforeKey! } : {}), scopeData };
