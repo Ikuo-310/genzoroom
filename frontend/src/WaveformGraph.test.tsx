@@ -70,6 +70,8 @@ describe('WaveformGraph canvas', () => {
   let root: Root;
   let resizeCallback: ResizeObserverCallback | null;
   let observedCanvas: HTMLCanvasElement | null;
+  let observerCreates: number;
+  let observerDisconnects: number;
   let bounds: { width: number; height: number };
   let imageWrites: Array<{ data: Uint8ClampedArray }>;
   let drawImage: ReturnType<typeof vi.fn>;
@@ -84,6 +86,8 @@ describe('WaveformGraph canvas', () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     resizeCallback = null;
     observedCanvas = null;
+    observerCreates = 0;
+    observerDisconnects = 0;
     bounds = { width: 240, height: 120 };
     imageWrites = [];
     fillRectStyles = [];
@@ -115,9 +119,9 @@ describe('WaveformGraph canvas', () => {
     Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', { configurable: true, value: vi.fn(() => context) });
     vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockImplementation(() => bounds as DOMRect);
     class Observer {
-      constructor(callback: ResizeObserverCallback) { resizeCallback = callback; }
+      constructor(callback: ResizeObserverCallback) { observerCreates += 1; resizeCallback = callback; }
       observe(target: Element) { observedCanvas = target as HTMLCanvasElement; }
-      disconnect() {}
+      disconnect() { observerDisconnects += 1; }
       unobserve() {}
     }
     vi.stubGlobal('ResizeObserver', Observer);
@@ -135,23 +139,36 @@ describe('WaveformGraph canvas', () => {
   });
 
   it('draws a DPR-sized canvas and crops the source at the 20% MAG boundary', () => {
+    const resizeListenerAdds = vi.spyOn(window, 'addEventListener');
+    const resizeListenerRemoves = vi.spyOn(window, 'removeEventListener');
     act(() => root.render(<WaveformGraph waveform={null} channels={emptyChannels} yOnly={false} magnified={false} label="Waveform" />));
     expect(drawImage).toHaveBeenCalledWith(expect.any(HTMLCanvasElement), 34, 5, 201, 100);
+    expect(imageWrites).toHaveLength(1);
+    const sourceCanvas = drawImage.mock.calls[0][0];
     act(() => root.render(<WaveformGraph waveform={null} channels={emptyChannels} yOnly={false} magnified label="Waveform" />));
     expect(observedCanvas?.width).toBe(480);
     expect(observedCanvas?.height).toBe(240);
     expect(drawImage).toHaveBeenCalledWith(expect.any(HTMLCanvasElement), 0, 51.2, 128, 12.8, 34, 5, 201, 100);
+    expect(drawImage.mock.calls.at(-1)?.[0]).toBe(sourceCanvas);
+    expect(imageWrites).toHaveLength(1);
     expect(imageWrites[0].data.every(value => value === 0)).toBe(true);
     expect(fillRectStyles.slice(0, 2)).toEqual(['#1c1c1e', '#000000']);
     expect(drawComposites).toEqual(['lighter', 'lighter']);
     expect(drawEvents).toEqual(['save', 'lighter', 'drawImage', 'restore', 'save', 'lighter', 'drawImage', 'restore']);
     expect(strokeComposites.every(value => value === 'source-over')).toBe(true);
     expect(resizeCallback).not.toBeNull();
+    expect(observerCreates).toBe(1);
+    expect(resizeListenerAdds.mock.calls.filter(([type]) => String(type) === 'resize')).toHaveLength(1);
+    expect(resizeListenerRemoves.mock.calls.filter(([type]) => String(type) === 'resize')).toHaveLength(0);
     bounds = { width: 300, height: 160 };
     act(() => resizeCallback!([], {} as ResizeObserver));
     expect(observedCanvas?.width).toBe(600);
     expect(observedCanvas?.height).toBe(320);
     expect(drawImage).toHaveBeenLastCalledWith(expect.any(HTMLCanvasElement), 0, 51.2, 128, 12.8, 34, 5, 261, 140);
+    act(() => root.unmount());
+    expect(observerDisconnects).toBe(1);
+    expect(resizeListenerRemoves.mock.calls.filter(([type]) => String(type) === 'resize')).toHaveLength(1);
+    root = createRoot(host);
   });
 
   it('rebuilds and clears the base image when scope data changes', () => {
@@ -184,6 +201,27 @@ describe('WaveformGraph canvas', () => {
       { text: 'R', color: '#ff3d3d' }, { text: 'G', color: '#42ff4d' }, { text: 'B', color: '#4d66ff' },
     ]);
     expect(drawComposites).toEqual(['lighter', 'lighter', 'lighter']);
+  });
+
+  it('rebuilds only for effective channels and ignores unused Parade channel controls', () => {
+    const waveform = new Uint16Array(SIZE);
+    waveform[offset(0, 10, 10)] = 1;
+    act(() => root.render(<WaveformGraph waveform={waveform} channels={emptyChannels} yOnly={false}
+      magnified={false} label="Waveform" />));
+    expect(imageWrites).toHaveLength(1);
+    act(() => root.render(<WaveformGraph waveform={waveform} channels={{ r: false, g: true, b: false }} yOnly={false}
+      magnified={false} label="Waveform" />));
+    expect(imageWrites).toHaveLength(2);
+    act(() => root.render(<WaveformGraph waveform={waveform} channels={{ r: false, g: true, b: false }} yOnly
+      magnified={false} label="Waveform" />));
+    expect(imageWrites).toHaveLength(3);
+    act(() => root.render(<WaveformGraph waveform={waveform} channels={emptyChannels} yOnly={false}
+      magnified={false} label="RGB Parade" mode="parade" />));
+    expect(imageWrites).toHaveLength(6);
+    act(() => root.render(<WaveformGraph waveform={waveform} channels={{ r: false, g: false, b: false }} yOnly
+      magnified={false} label="RGB Parade" mode="parade" />));
+    expect(imageWrites).toHaveLength(6);
+    expect(observerCreates).toBe(1);
   });
 
   it('applies the same 0–20% MAG crop to all Parade regions', () => {

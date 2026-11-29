@@ -93,27 +93,36 @@ type Props = { waveform: Uint16Array | null; channels: Channels; yOnly: boolean;
 
 export function WaveformGraph({ waveform, channels, yOnly, magnified, label, mode = 'waveform' }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const sourcesRef = useRef<HTMLCanvasElement[] | null>(null);
+  const drawRef = useRef<() => void>(() => {});
+  const sourceChannels = mode === 'parade' ? 'parade'
+    : yOnly ? 'y' : `${channels.r}:${channels.g}:${channels.b}`;
+  const sourceYOnly = mode === 'waveform' && yOnly;
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    const context = canvas?.getContext('2d');
-    if (!canvas || !context) return;
+    if (!canvas) return;
     const createDensityCanvas = (visibleChannels: Channels) => {
       const source = canvas.ownerDocument.createElement('canvas');
       source.width = WIDTH;
       source.height = HEIGHT;
       const sourceContext = source.getContext('2d');
-      if (!sourceContext) return null;
+      if (!sourceContext) return undefined;
       const image = sourceContext.createImageData(WIDTH, HEIGHT);
-      image.data.set(buildWaveformImageData(waveform, visibleChannels, mode === 'waveform' && yOnly));
+      image.data.set(buildWaveformImageData(waveform, visibleChannels, sourceYOnly));
       sourceContext.putImageData(image, 0, 0);
       return source;
     };
     const sources = mode === 'parade'
       ? CHANNELS.map(channel => createDensityCanvas({ r: channel === 'r', g: channel === 'g', b: channel === 'b' }))
       : [createDensityCanvas(channels)];
-    if (sources.some(source => source === null)) return;
+    sourcesRef.current = sources.some(source => !source) ? null : sources as HTMLCanvasElement[];
+  }, [waveform, mode, sourceChannels, sourceYOnly]);
 
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const context = canvas?.getContext('2d');
+    if (!canvas || !context) return;
     const draw = () => {
       const bounds = canvas.getBoundingClientRect();
       const dpr = window.devicePixelRatio || 1;
@@ -144,7 +153,8 @@ export function WaveformGraph({ waveform, channels, yOnly, magnified, label, mod
         context.fillStyle = '#a6a6aa';
         context.fillText(`${tick}%`, left - 4, y);
       });
-      if (mode === 'parade') {
+      const sources = sourcesRef.current;
+      if (mode === 'parade' && sources) {
         const regionWidth = plotWidth / 3;
         sources.forEach((source, index) => {
           const regionLeft = left + index * regionWidth;
@@ -171,7 +181,7 @@ export function WaveformGraph({ waveform, channels, yOnly, magnified, label, mod
           context.fillStyle = channel === 'r' ? '#ff3d3d' : channel === 'g' ? '#42ff4d' : '#4d66ff';
           context.fillText(channel.toUpperCase(), left + (index + 0.5) * regionWidth, bounds.height - 1);
         });
-      } else {
+      } else if (mode === 'waveform' && sources?.[0]) {
         context.save();
         context.beginPath();
         context.rect(left, top, plotWidth, plotHeight);
@@ -183,12 +193,24 @@ export function WaveformGraph({ waveform, channels, yOnly, magnified, label, mod
         context.restore();
       }
     };
-    const observer = new ResizeObserver(draw);
+    drawRef.current = draw;
+  }, [magnified, mode]);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const observer = new ResizeObserver(() => drawRef.current());
     observer.observe(canvas);
-    window.addEventListener('resize', draw);
-    draw();
-    return () => { observer.disconnect(); window.removeEventListener('resize', draw); };
-  }, [waveform, channels, yOnly, magnified, mode]);
+    const onResize = () => drawRef.current();
+    window.addEventListener('resize', onResize);
+    return () => { observer.disconnect(); window.removeEventListener('resize', onResize); };
+  }, []);
+
+  useEffect(() => {
+    drawRef.current();
+  }, [waveform, mode, sourceChannels, sourceYOnly, magnified]);
+
+  useEffect(() => () => { sourcesRef.current = null; }, []);
 
   return <div className="histogram-graph-wrap waveform-graph-wrap">
     <canvas className="waveform-graph" ref={canvasRef} role="img" aria-label={label} />
