@@ -8,7 +8,7 @@ LightCraftを更新するときは既存source／checkpointを上書きせず、
 
 ```powershell
 $source = Join-Path $PWD '.tmp/lightcraft-0.20.0-managed'
-$upstream = '<LightCraft official repository URL>'
+$upstream = 'https://github.com/storytold/lightcraft.git'
 $manifest = Get-Content -Raw native/lightcraft/manifest.json | ConvertFrom-Json
 git clone $upstream $source
 git -C $source checkout --detach $manifest.commit
@@ -19,9 +19,9 @@ $exe = Join-Path $source "$($manifest.developmentTargetDir)\release\lightcraft-c
 Get-FileHash -Algorithm SHA256 $exe
 ```
 
-$upstream`はLightCraft公式upstreamのclone URLを指す。`--apply`はmanifest／patch digest・ordered targets・upstream HEAD／versionを検証し、`git apply --check`後に適用する。`--build`はlocked MCP focused tests、release CLI build、生成EXE自身へのschema・応答probeを実行し、成功後に限って隣接`lightcraft-cli.genzoroom.json` receiptを発行する。現行probeはWhole／Crop／BeforeAfter／Draft／WB／Histogram／Waveform、Region、Point Color、Sharpen、Headless Residentを対象とし、合成入力のprobeと実RAW受入を区別する。`--binary`はmanifest・隣接receipt・実EXE SHA-256と実応答契約を再照合する。正確な対象や条件は現行[`build.py`](../../../native/lightcraft/build.py)を参照し、工程当時のprobe結果は履歴として扱う。
+`$upstream`はLightCraft公式upstreamのclone URLを指す。`--apply`はmanifest／patch digest・ordered targets・upstream HEAD／versionを検証し、`git apply --check`後に適用する。`--build`はlocked MCP focused tests、release CLI build、生成EXE自身へのschema・応答probeを実行し、成功後に限って隣接`lightcraft-cli.genzoroom.json` receiptを発行する。現行probeはWhole／Crop／BeforeAfter／Draft／WB／Histogram／Waveform、Region、Point Color、Sharpen、Headless Residentを対象とし、合成入力のprobeと実RAW受入を区別する。`--binary`はmanifest・隣接receipt・実EXE SHA-256と実応答契約を再照合する。正確な対象や条件は現行[`build.py`](../../../native/lightcraft/build.py)を参照し、工程当時のprobe結果は履歴として扱う。
 
-ビルドEXEと隣接receiptは必ず同じbuild世代の組として扱う。Windows開発checkoutでartifactを自動検出させるときは、manifestの`developmentTargetDir`に従う場所へ両方を配置する。現在は`target-p1a-histogram`であり、開発候補の形は`.tmp/lightcraft-<version-suffix>/<developmentTargetDir>/release/lightcraft-cli.exe`と隣接receiptである。resolver候補順は`.tmp/lightcraft-0.20.0-p3/`、`-p1/`、`-0.20.0/`、`-0.20/`。各候補で最初に存在するEXEを選び、そのartifact gateが不合格でも次候補へfallbackしない。`GENZOROOM_LIGHTCRAFT_EXE`環境変数のキーが存在すれば自動検出より優先され、空指定でも自動検出を止める。明示指定EXEも同じreceipt／SHA／manifest契約検証を受ける。resolverはWindows非frozen開発checkoutでのみ`.tmp`を探索し、frozen配布版では探索しない。
+ビルドEXEと隣接receiptは必ず同じbuild世代の組として扱う。Windows開発checkoutでartifactを自動検出させるときは、manifestの`developmentTargetDir`に従う場所へ両方を配置する。現在は`target-p1a-histogram`であり、開発候補の形は`.tmp/lightcraft-<version-suffix>/<developmentTargetDir>/release/lightcraft-cli.exe`と隣接receiptである。resolver候補順は`.tmp/lightcraft-0.20.0-p3/`、`.tmp/lightcraft-0.20.0-p1/`、`.tmp/lightcraft-0.20.0/`、`.tmp/lightcraft-0.20/`。各候補で最初に存在するEXEを選び、そのartifact gateが不合格でも次候補へfallbackしない。`GENZOROOM_LIGHTCRAFT_EXE`環境変数のキーが存在すれば自動検出より優先され、空指定でも自動検出を止める。明示指定EXEも同じreceipt／SHA／manifest契約検証を受ける。resolverはWindows非frozen開発checkoutでのみ`.tmp`を探索し、frozen配布版では探索しない。
 
 次回更新では上流に同等機能があるかを責務別索引に沿って確認し、必要なGenzoRoom接続契約を満たす場合にのみ個別patchを廃止する。上流API名や構造体名の一致だけで廃止せず、LightCraft内部の現像式、CPU／GPU選択、cache・memory管理をGenzoRoom固有の移植要件にしない。関係するNative focused test、build.py probe、Backend／Frontendの接続境界テストを選び、全suiteや性能benchmarkへ自動拡大しない。
 
@@ -31,8 +31,8 @@ $upstream`はLightCraft公式upstreamのclone URLを指す。`--apply`はmanifes
 
 | 責務・変更目的 | Native対象・変更 | 維持する契約／上流比較点 | 詳細・既存focused検証 |
 |---|---|---|---|
-| 実描画Frameの伝播 | `pipeline::Rendered`、CPU `render_impl`、GPU `Output::Image`、Engine quick/render job、slide title、UI fixture | 実際に描画した結果に対応するFrame。CPU/GPUで同じ返却境界。fixtureのsynthetic resultはFrameなし | [Geometry descriptor調査](REGION_GEOMETRY_DESCRIPTOR_INVESTIGATION.md)、`probe_whole_frame`、Engine geometry／Whole tests |
-| Geometry IDと原本寸法 | `pipeline::Frame::native_size_at`、`mcp::preview::canonical_crop/frame_metadata`、MCP module、`sha2`依存（Cargo.toml／Cargo.lock） | Geometry descriptor 2、original-grid寸法、Whole／Regionで同じgeometry identity。cropは原本gridへ正規化 | [Geometry descriptor調査](REGION_GEOMETRY_DESCRIPTOR_INVESTIGATION.md#6)、`probe_whole_frame`、Region probe |
+| 実描画Frameの伝播 | `pipeline::Rendered`、CPU `render_impl`、GPU `Output::Image`、Engine quick/render job、slide title、UI fixture | 実際に描画した結果に対応するFrame。CPU/GPUで同じ返却境界。fixtureのsynthetic resultはFrameなし | [Geometry descriptor調査](REGION_GEOMETRY_DESCRIPTOR_INVESTIGATION.md)、[旧版接続依存監査§6（現行移植判断の参考）](LIGHTCRAFT_DEPENDENCY_AUDIT.md#6-managed-patchの機能契約別分析)、`probe_whole_frame`、Engine geometry／Whole tests |
+| Geometry IDと原本寸法 | `pipeline::Frame::native_size_at`、`mcp::preview::canonical_crop/frame_metadata`、MCP module、`sha2`依存（Cargo.toml／Cargo.lock） | Geometry descriptor 2、original-grid寸法、Whole／Regionで同じgeometry identity。cropは原本gridへ正規化 | [Geometry descriptor調査](REGION_GEOMETRY_DESCRIPTOR_INVESTIGATION.md#6)、[旧版接続依存監査§6（現行移植判断の参考）](LIGHTCRAFT_DEPENDENCY_AUDIT.md#6-managed-patchの機能契約別分析)、`probe_whole_frame`、Region probe |
 | Whole／Before・After／Draft・Full | `mcp::headless`、`mcp::tools::{helper_tools,render_photo,image_result,call_tool}` | `wholeFrameContract:1`、`beforeAfterContract:1`、`draftContract:1`。標準Engine jobの実画像・kind・quality・frameとの対応 | [v0.20.0移植計画](LIGHTCRAFT_V020_UPGRADE_PLAN.md)の完了記録、MCP Whole tests、`probe_whole_frame` |
 | Crop編集Preview | `mcp::tools` schema／dispatch、`mcp::headless` crop-edit経路 | `cropEditContract:1`、uncropped bitmapと通常Wholeのgeometry domain分離、通常whole rendering設定を変えない | Crop関連MCP tests、`probe_whole_frame`、[architecture Crop履歴](../../architecture.md) |
 | Region plan／render | Headless Region dispatch、`region_schema.json`、`preview` metadata bridge | `regionContract:1`＋`geometryDescriptorContract:2`。plan／render schema、実window、同じWhole geometry。別応答契約 | [Region設計](RAW_REGION_PREVIEW_DESIGN.md)、[Geometry descriptor調査](REGION_GEOMETRY_DESCRIPTOR_INVESTIGATION.md)、Region tests／`region_probe.py` |
@@ -56,7 +56,7 @@ $upstream`はLightCraft公式upstreamのclone URLを指す。`--apply`はmanifes
 | `crates/engine/src/media/quick.rs` | 1 | 実render結果のFrame伝播 |
 | `crates/engine/src/media/render.rs` | 4 | RenderJob結果Frameおよびoverlay関連Whole出力 |
 | `crates/engine/src/slide_title.rs` | 1 | quick/render結果型のFrameフィールド追随 |
-| `crates/engine/src/tests.rs` | 1 | Resident退役時のSession／Photo状態検証 |
+| `crates/engine/src/tests.rs` | 1 | `white_balance_candidate_is_read_only_and_bound_to_the_active_photo`：WB候補取得がread-onlyで、設定不変、active Photoへの結び付き、入力座標境界の拒否を検証 |
 | `crates/gpu/src/render.rs` | 2 | GPU実render結果からpipeline Frameを伝播 |
 | `crates/mcp/Cargo.toml` | 1 | descriptor hash用のworkspace `sha2`依存 |
 | `crates/mcp/src/headless.rs` | 6 | Whole／Crop／Region描画dispatch、WB／overlay接続、Resident lifecycle |
