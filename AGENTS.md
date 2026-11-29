@@ -123,6 +123,11 @@ Existing checks may be simplified or removed when they no longer serve a concret
 ## Development workflow
 
 - When updating LightCraft, follow [the update guide](docs/research/lightcraft/UPDATE_GUIDE.md): verify the pinned upstream commit and every GenzoRoom patch, fail on partial/duplicate application, then build and test native Before/After capability and affected GenzoRoom behavior. Verify the actual binary's schema, response kind and SHA-256 receipt; version alone is insufficient. Check compatibility against the actual Native API contract and affected GenzoRoom flows; do not turn this into a requirement to match LightCraft's internal implementation or guarantee pixel-level output equivalence beyond its published contract. Retire a patch only after upstream equivalents pass the same compatibility checks.
+- When adding, modifying, or removing a managed LightCraft patch, update the affected responsibility index in `docs/research/lightcraft/UPDATE_GUIDE.md` and the relevant integration documentation as part of feature completion.
+- Document the purpose of each patch change, affected Native files and functions, required GenzoRoom-facing contracts, upstream replacement criteria, and relevant focused tests or artifact probes.
+- Keep the patch responsibility index consistent with the actual managed patch. Treat `native/lightcraft/manifest.json` as the authoritative source for upstream identity, patch targets, digests, and contract versions.
+- Clearly distinguish current contracts and procedures from historical implementation records. Preserve historical verification results without presenting them as current requirements.
+- Limit documentation verification to the changed patch responsibilities and affected contracts. Do not require a full patch audit, unrelated tests, or performance benchmarks for every patch change.
 
 - For implementation and bug-fix tasks, commit and push completed changes after the required tests and checks pass, unless explicitly instructed otherwise.
 - For read-only investigations, reviews, and audits, do not commit or push unless explicitly requested.
