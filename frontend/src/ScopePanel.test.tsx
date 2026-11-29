@@ -7,7 +7,6 @@ import i18n from './i18n';
 import { histogramDisplayMaximum } from './HistogramGraph';
 import { ScopePanel } from './ScopePanel';
 import { AdjustmentSlider } from './AdjustmentSlider';
-import { WaveformGraph } from './WaveformGraph';
 
 function histogram(r: number, g: number, b: number, y: number): Histogram {
   const make = (value: number) => {
@@ -30,7 +29,7 @@ function denseHistogram(value = 10): Histogram {
 let host: HTMLDivElement;
 let root: Root;
 
-function render(data: Histogram | null, keyboardBlocked = false, view: 'histogram' | 'waveform' = 'histogram', waveform: Uint16Array | null = null) {
+function render(data: Histogram | null, keyboardBlocked = false, view: 'histogram' | 'waveform' | 'parade' = 'histogram', waveform: Uint16Array | null = null) {
   act(() => root.render(<ScopePanel histogram={data} waveform={waveform} view={view} keyboardBlocked={keyboardBlocked} />));
 }
 
@@ -400,6 +399,25 @@ describe('ScopePanel', () => {
     expect(button('Y Only').getAttribute('aria-pressed')).toBe('true');
     numpad('NumpadDecimal');
     expect(scaleToggle().getAttribute('aria-pressed')).toBe('false');
+    numpad('Numpad0');
+    expect(button('Y Only').getAttribute('aria-pressed')).toBe('false');
+    numpad('Numpad0');
+    expect(button('Y Only').getAttribute('aria-pressed')).toBe('true');
+    render(data, false, 'parade', waveform);
+    expect(host.querySelectorAll('.histogram-channel-button, .histogram-y-button')).toHaveLength(0);
+    expect(scaleToggle().getAttribute('aria-label')).toBe('RGB Parade vertical scale');
+    expect(scaleToggle().getAttribute('aria-pressed')).toBe('false');
+    const hiddenRed = numpad('Numpad1');
+    const hiddenY = numpad('Numpad0');
+    expect(hiddenRed.defaultPrevented).toBe(false);
+    expect(hiddenY.defaultPrevented).toBe(false);
+    numpad('NumpadDecimal');
+    expect(scaleToggle().getAttribute('aria-pressed')).toBe('true');
+    render(data, false, 'waveform', waveform);
+    expect(scaleToggle().getAttribute('aria-pressed')).toBe('true');
+    expect(button('R').getAttribute('aria-pressed')).toBe('false');
+    expect(button('G').getAttribute('aria-pressed')).toBe('false');
+    expect(button('Y Only').getAttribute('aria-pressed')).toBe('true');
     render(data);
     expect(scaleToggle().getAttribute('aria-pressed')).toBe('true');
     expect(button('G').getAttribute('aria-pressed')).toBe('false');

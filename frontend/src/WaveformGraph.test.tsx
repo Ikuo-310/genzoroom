@@ -77,6 +77,8 @@ describe('WaveformGraph canvas', () => {
   let drawComposites: string[];
   let strokeComposites: string[];
   let drawEvents: string[];
+  let clipRects: Array<[number, number, number, number]>;
+  let labels: Array<{ text: string; color: string }>;
 
   beforeEach(() => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -88,6 +90,8 @@ describe('WaveformGraph canvas', () => {
     drawComposites = [];
     strokeComposites = [];
     drawEvents = [];
+    clipRects = [];
+    labels = [];
     let fillStyle = '';
     let composite = 'source-over';
     const savedState: Array<{ fillStyle: string; composite: string }> = [];
@@ -96,9 +100,11 @@ describe('WaveformGraph canvas', () => {
       createImageData: (width: number, height: number) => ({ data: new Uint8ClampedArray(width * height * 4) }),
       putImageData: (image: { data: Uint8ClampedArray }) => { imageWrites.push(image); },
       setTransform: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn(() => fillRectStyles.push(fillStyle)), beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(),
-      stroke: vi.fn(() => strokeComposites.push(composite)), fillText: vi.fn(),
+      stroke: vi.fn(() => strokeComposites.push(composite)),
+      fillText: vi.fn((text: string) => labels.push({ text, color: fillStyle })),
       save: vi.fn(() => { savedState.push({ fillStyle, composite }); drawEvents.push('save'); }),
-      rect: vi.fn(), clip: vi.fn(), restore: vi.fn(() => {
+      rect: vi.fn((x: number, y: number, width: number, height: number) => clipRects.push([x, y, width, height])),
+      clip: vi.fn(), restore: vi.fn(() => {
         const state = savedState.pop()!; fillStyle = state.fillStyle; composite = state.composite; drawEvents.push('restore');
       }), drawImage,
       imageSmoothingEnabled: false,
@@ -156,5 +162,36 @@ describe('WaveformGraph canvas', () => {
     act(() => root.render(<WaveformGraph waveform={null} channels={emptyChannels} yOnly={false} magnified={false} label="Waveform" />));
     expect(imageWrites.at(-1)?.data.every(value => value === 0)).toBe(true);
     expect(drawImage).toHaveBeenCalledTimes(2);
+  });
+
+  it('draws all RGB planes across the full horizontal range in three clipped Parade regions', () => {
+    const waveform = new Uint16Array(SIZE);
+    waveform[(0 * 128 + 0) * 64] = 1;
+    waveform[(1 * 128 + 64) * 64 + 32] = 1;
+    waveform[(2 * 128 + 127) * 64 + 63] = 1;
+    act(() => root.render(<WaveformGraph waveform={waveform} channels={{ r: false, g: false, b: false }}
+      yOnly={true} magnified={false} label="RGB Parade" mode="parade" />));
+
+    expect(imageWrites).toHaveLength(3);
+    expect(imageWrites[0].data).toEqual(buildWaveformImageData(waveform, { r: true, g: false, b: false }, false));
+    expect(imageWrites[1].data).toEqual(buildWaveformImageData(waveform, { r: false, g: true, b: false }, false));
+    expect(imageWrites[2].data).toEqual(buildWaveformImageData(waveform, { r: false, g: false, b: true }, false));
+    expect(drawImage).toHaveBeenNthCalledWith(1, expect.any(HTMLCanvasElement), 34, 5, 67, 100);
+    expect(drawImage).toHaveBeenNthCalledWith(2, expect.any(HTMLCanvasElement), 101, 5, 67, 100);
+    expect(drawImage).toHaveBeenNthCalledWith(3, expect.any(HTMLCanvasElement), 168, 5, 67, 100);
+    expect(clipRects).toEqual([[34, 5, 67, 100], [101, 5, 67, 100], [168, 5, 67, 100]]);
+    expect(labels.slice(-3)).toEqual([
+      { text: 'R', color: '#ff3d3d' }, { text: 'G', color: '#42ff4d' }, { text: 'B', color: '#4d66ff' },
+    ]);
+    expect(drawComposites).toEqual(['lighter', 'lighter', 'lighter']);
+  });
+
+  it('applies the same 0–20% MAG crop to all Parade regions', () => {
+    act(() => root.render(<WaveformGraph waveform={null} channels={emptyChannels} yOnly={false}
+      magnified label="RGB Parade" mode="parade" />));
+    for (let index = 0; index < 3; index += 1) {
+      expect(drawImage).toHaveBeenNthCalledWith(index + 1, expect.any(HTMLCanvasElement), 0, 51.2, 128, 12.8,
+        34 + index * 67, 5, 67, 100);
+    }
   });
 });

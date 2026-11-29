@@ -88,23 +88,31 @@ export function buildWaveformImageData(waveform: Uint16Array | null, channels: C
   return rgba;
 }
 
-type Props = { waveform: Uint16Array | null; channels: Channels; yOnly: boolean; magnified: boolean; label: string };
+type Props = { waveform: Uint16Array | null; channels: Channels; yOnly: boolean; magnified: boolean; label: string;
+  mode?: 'waveform' | 'parade' };
 
-export function WaveformGraph({ waveform, channels, yOnly, magnified, label }: Props) {
+export function WaveformGraph({ waveform, channels, yOnly, magnified, label, mode = 'waveform' }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
   useEffect(() => {
     const canvas = canvasRef.current;
     const context = canvas?.getContext('2d');
     if (!canvas || !context) return;
-    const source = canvas.ownerDocument.createElement('canvas');
-    source.width = WIDTH;
-    source.height = HEIGHT;
-    const sourceContext = source.getContext('2d');
-    if (!sourceContext) return;
-    const image = sourceContext.createImageData(WIDTH, HEIGHT);
-    image.data.set(buildWaveformImageData(waveform, channels, yOnly));
-    sourceContext.putImageData(image, 0, 0);
+    const createDensityCanvas = (visibleChannels: Channels) => {
+      const source = canvas.ownerDocument.createElement('canvas');
+      source.width = WIDTH;
+      source.height = HEIGHT;
+      const sourceContext = source.getContext('2d');
+      if (!sourceContext) return null;
+      const image = sourceContext.createImageData(WIDTH, HEIGHT);
+      image.data.set(buildWaveformImageData(waveform, visibleChannels, mode === 'waveform' && yOnly));
+      sourceContext.putImageData(image, 0, 0);
+      return source;
+    };
+    const sources = mode === 'parade'
+      ? CHANNELS.map(channel => createDensityCanvas({ r: channel === 'r', g: channel === 'g', b: channel === 'b' }))
+      : [createDensityCanvas(channels)];
+    if (sources.some(source => source === null)) return;
 
     const draw = () => {
       const bounds = canvas.getBoundingClientRect();
@@ -136,22 +144,51 @@ export function WaveformGraph({ waveform, channels, yOnly, magnified, label }: P
         context.fillStyle = '#a6a6aa';
         context.fillText(`${tick}%`, left - 4, y);
       });
-      context.save();
-      context.beginPath();
-      context.rect(left, top, plotWidth, plotHeight);
-      context.clip();
-      context.globalCompositeOperation = 'lighter';
-      context.imageSmoothingEnabled = true;
-      if (magnified) context.drawImage(source, 0, HEIGHT * 0.8, WIDTH, HEIGHT * 0.2, left, top, plotWidth, plotHeight);
-      else context.drawImage(source, left, top, plotWidth, plotHeight);
-      context.restore();
+      if (mode === 'parade') {
+        const regionWidth = plotWidth / 3;
+        sources.forEach((source, index) => {
+          const regionLeft = left + index * regionWidth;
+          context.save();
+          context.beginPath();
+          context.rect(regionLeft, top, regionWidth, plotHeight);
+          context.clip();
+          context.globalCompositeOperation = 'lighter';
+          context.imageSmoothingEnabled = true;
+          if (magnified) context.drawImage(source!, 0, HEIGHT * 0.8, WIDTH, HEIGHT * 0.2, regionLeft, top, regionWidth, plotHeight);
+          else context.drawImage(source!, regionLeft, top, regionWidth, plotHeight);
+          context.restore();
+        });
+        context.strokeStyle = '#414145';
+        context.lineWidth = 0.7;
+        for (const divider of [1, 2]) {
+          const x = left + divider * regionWidth;
+          context.beginPath(); context.moveTo(x, top); context.lineTo(x, bottom); context.stroke();
+        }
+        context.font = '9px sans-serif';
+        context.textAlign = 'center';
+        context.textBaseline = 'bottom';
+        CHANNELS.forEach((channel, index) => {
+          context.fillStyle = channel === 'r' ? '#ff3d3d' : channel === 'g' ? '#42ff4d' : '#4d66ff';
+          context.fillText(channel.toUpperCase(), left + (index + 0.5) * regionWidth, bounds.height - 1);
+        });
+      } else {
+        context.save();
+        context.beginPath();
+        context.rect(left, top, plotWidth, plotHeight);
+        context.clip();
+        context.globalCompositeOperation = 'lighter';
+        context.imageSmoothingEnabled = true;
+        if (magnified) context.drawImage(sources[0]!, 0, HEIGHT * 0.8, WIDTH, HEIGHT * 0.2, left, top, plotWidth, plotHeight);
+        else context.drawImage(sources[0]!, left, top, plotWidth, plotHeight);
+        context.restore();
+      }
     };
     const observer = new ResizeObserver(draw);
     observer.observe(canvas);
     window.addEventListener('resize', draw);
     draw();
     return () => { observer.disconnect(); window.removeEventListener('resize', draw); };
-  }, [waveform, channels, yOnly, magnified]);
+  }, [waveform, channels, yOnly, magnified, mode]);
 
   return <div className="histogram-graph-wrap waveform-graph-wrap">
     <canvas className="waveform-graph" ref={canvasRef} role="img" aria-label={label} />

@@ -158,7 +158,7 @@ export function AnshitsuPage() {
   const [viewerFocusMode, setViewerFocusMode] = useState(false);
   const exitToHomeRef = useRef<() => Promise<void>>(async () => {});
   const [scopePanelBasis, setScopePanelBasis] = useState(readScopePanelBasis);
-  const [scopeType, setScopeType] = useState<'histogram' | 'waveform'>('histogram');
+  const [scopeType, setScopeType] = useState<'histogram' | 'waveform' | 'parade'>('histogram');
   const [persistentBeforeAdjustments, setPersistentBeforeAdjustments] = useState(false);
   // Scope needs the effective Viewer state because the persistent choice omits held Backslash.
   const [viewerShowsBefore, setViewerShowsBefore] = useState(false);
@@ -1138,9 +1138,11 @@ export function AnshitsuPage() {
         <WorkspaceSection title={t('workspace.scope')} className="scope-section"
           style={{ '--scope-panel-basis': `${scopePanelBasis}%` } as CSSProperties}
           headerAction={<select className="scope-type-select" aria-label={t('workspace.scopeType')} value={usesLightcraft ? scopeType : 'histogram'}
-            onChange={event => setScopeType(event.currentTarget.value === 'waveform' ? 'waveform' : 'histogram')}>
+            onChange={event => setScopeType(event.currentTarget.value === 'waveform' || event.currentTarget.value === 'parade'
+              ? event.currentTarget.value : 'histogram')}>
             <option value="histogram">{t('workspace.histogram')}</option>
             {usesLightcraft && <option value="waveform">{t('workspace.waveform')}</option>}
+            {usesLightcraft && <option value="parade">{t('workspace.rgbParade')}</option>}
           </select>}>
           <ScopePanel histogram={usesLightcraft
             ? rawScopeData?.histogram ?? null

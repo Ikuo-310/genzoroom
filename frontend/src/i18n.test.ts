@@ -47,6 +47,12 @@ describe('language selection', () => {
 });
 
 describe('localized resources', () => {
+  it('labels the new scope consistently in English and Japanese', () => {
+    expect(i18n.t('workspace.rgbParade', { lng: 'en' })).toBe('RGB Parade');
+    expect(i18n.t('workspace.rgbParade', { lng: 'ja' })).toBe('RGB Parade');
+    expect(i18n.t('workspace.rgbParadeGraph', { lng: 'ja' })).toContain('左から赤、緑、青');
+  });
+
   it('uses the revised English history, reset, and workspace wording', () => {
     const expected: Record<string, string> = {
       'workspace.allReset': 'Reset all',
