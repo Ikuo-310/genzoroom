@@ -27,6 +27,20 @@ it('selects the Region Whole Histogram only when Viewer geometry and Before pair
   expect(selectRawRegionDisplay(paired, geometry.geometryId, true)).toBe(paired);
 });
 
+it('uses the selected Before geometry for Region selection when Before and After geometry differ', () => {
+  const h = harness(true), after = h.candidate(), before = h.candidate('before');
+  if (after.result.operation !== 'render' || before.result.operation !== 'render') throw new Error();
+  const afterGeometry = h.getOwner().geometry.geometryId, beforeGeometry = 'f'.repeat(64);
+  const layer = (metadata: typeof after.result.metadata) => ({ url: 'blob:region', metadata, planGeneration: 1,
+    ...regionLayerPlacement(metadata, h.getOwner().geometry) });
+  const whole = (url: string, geometryId: string): RawWholeSurface => ({ ...h.whole(), url,
+    frame: { ...h.getOwner().geometry, geometryId, fullWidth: 4000, fullHeight: 3000, window: null, aspect: 4 / 3 } });
+  const display: RawRegionDisplay = { after: layer(after.result.metadata), before: layer(before.result.metadata),
+    wholeAfter: whole('blob:after', afterGeometry), wholeBefore: whole('blob:before', beforeGeometry) };
+  expect(selectRawRegionDisplay(display, afterGeometry, false)).toBe(display);
+  expect(selectRawRegionDisplay(display, beforeGeometry, true)).toBeUndefined();
+});
+
 function harness(comparing = false, failed = vi.fn()) {
   const r = regionRequest(), urls = new RawPreviewUrls();
   let owner: RegionDeliveryOwner | undefined = { doc: { workspaceId: '1'.repeat(32), handle: '2'.repeat(32), ...r.identity,

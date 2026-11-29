@@ -101,7 +101,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
   const curveTarget = useRef<Omit<RawDisplayTarget, 'pointColorRangeIndex'>>({ quality: 'draft', mode: 'whole', maxSide: 1024, viewGeneration: 0, geometryId: null });
   const curvePresentation = useRef<{ active: boolean; sequence: number; displayedSequence: number; url?: string; baseline?: {
     url?: string; width?: number; height?: number; frame?: RawGeometry; quality?: 'draft' | 'full';
-    imageRevision?: number; surface?: RawWholeSurface;
+    imageRevision?: number; scopeData?: RawPreviewScopes; surface?: RawWholeSurface;
   }; target?: {x:number;y:number} }>({ active: false, sequence: 0, displayedSequence: -1 });
   const comparing = useRef(beforeRequested); comparing.current = beforeRequested;
   const overlayRef = useRef<RawRegionOverlay | null>(null);
@@ -127,7 +127,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
   const restartWaitRef = useRef<() => Promise<void>>(async () => {});
   const renewalLockedRef = useRef<() => boolean>(() => false);
   const notifyRef = useRef<() => void>(() => {});
-  const viewRef = useRef<(view?: RawView) => void>(() => {});
+  const viewRef = useRef<(view?: RawView, retainedScopeData?: RawPreviewScopes) => void>(() => {});
   const invalidateBeforeRef = useRef<() => void>(() => {});
   const resyncPreviewRef = useRef<() => void>(() => {});
   const suspendDisplayRef = useRef<() => void>(() => {});
@@ -138,7 +138,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
     if (current?.assetId === next?.assetId && current?.index === next?.index) return;
     pointColorRangeRef.current = next;
     setPointColorRange(next);
-    viewRef.current();
+    viewRef.current(undefined, state?.assetId === assetId ? state.scopeData : undefined);
   };
   const [cropPresentation,setCropPresentation]=useState<CropPresentation|null>(null);
   const [straightenTool,setStraightenTool]=useState(false);
@@ -193,8 +193,10 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
     let viewTimer: ReturnType<typeof setTimeout> | undefined;
     let viewAggregationAt = 0;
     let displayGeneration = 0, viewGeneration = 0, displayRunning = false;
+    // Scope-only-excluding previews carry the displayed photo's adopted Scope with their bitmap.
     let displayPending: { doc: RawDocument; valid: () => boolean; generation: number; quality: 'draft' | 'full'; geometryId: string | null;
-      side: number; mode: 'whole' | 'crop-edit'; pointColorRangeIndex?: number; sharpenPreview?: 'grayscale' | 'detail' | 'mask' } | undefined;
+      side: number; mode: 'whole' | 'crop-edit'; pointColorRangeIndex?: number; sharpenPreview?: 'grayscale' | 'detail' | 'mask';
+      retainedScopeData?: RawPreviewScopes } | undefined;
     let transmitted: { doc: RawDocument; serial: number; cancelled: boolean } | undefined;
     let displayTargetKey: string | undefined;
     let revisionResyncs = 0;
@@ -408,7 +410,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
         const baseline = owner.baseline;
         setState(previous => previous && previous.assetId === assetId ? { ...previous, url: baseline?.url,
           width: baseline?.width, height: baseline?.height, frame: baseline?.frame, quality: baseline?.quality,
-          scopeData: baseline?.surface?.scopeData,
+          scopeData: baseline?.scopeData,
           imageRevision: baseline?.imageRevision, displayError: undefined } : previous);
       }
     };
@@ -435,7 +437,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
     suspendDisplayRef.current = invalidateDisplay;
     const renderPreview = async (doc: RawDocument, quality: 'draft' | 'full', geometryId: string | null, maxSide: number,
       valid = current, mode: 'whole' | 'crop-edit' = 'whole', pointColorRangeIndex?: number,
-      sharpenPreview?: 'grayscale' | 'detail' | 'mask') => {
+      sharpenPreview?: 'grayscale' | 'detail' | 'mask', retainedScopeData?: RawPreviewScopes) => {
       if (!valid()) return;
       let candidate: string | undefined;
       const metrics = editor?.metrics, ackAt = metrics?.ackAt;
@@ -457,7 +459,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
         // Recheck engine identity after decode, before publishing a native result.
         await readRawDocument(doc, controller.signal);
         if (!valid()) return;
-        const retainedScopeData = wholeSurfaces.current.after?.scopeData;
+        const priorScopeData = retainedScopeData ?? wholeSurfaces.current.after?.scopeData;
         revoke();
         if (curvePresentation.current.url) urls.release(curvePresentation.current.url);
         curvePresentation.current.url = undefined;
@@ -466,7 +468,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
         url = candidate;
         candidate = undefined;
         const isScopePreview = mode === 'whole' && pointColorRangeIndex === undefined && sharpenPreview === undefined;
-        const scopeData = isScopePreview ? frame.scopeData ?? undefined : retainedScopeData;
+        const scopeData = isScopePreview ? frame.scopeData ?? undefined : priorScopeData;
         if (frame.frame) publishedFrame = { revision: doc.revision, quality: frame.quality ?? quality, frame: frame.frame };
         wholeSurfaces.current.after = mode === 'whole' && frame.frame ? { url, doc: { ...doc }, frame: frame.frame,
           quality: frame.quality ?? quality, maxSide, scopeData,
@@ -487,7 +489,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
         cropSnapshotRef.current=snapshot ?? null;
         setState(previous => ({ ...previous, assetId, status: 'ready', cropSnapshot:snapshot, url, width: frame.width, height: frame.height,
           requestSide: maxSide, frame: frame.frame, cropDisplay: frame.cropDisplay, imageToken: doc.documentToken, cropMode,
-          scopeData: isScopePreview ? frame.scopeData ?? undefined : previous?.assetId === assetId ? previous.scopeData : undefined,
+          scopeData: mode === 'crop-edit' && previous?.assetId === assetId ? previous.scopeData : scopeData,
           quality: frame.quality ?? quality, imageRevision: doc.revision, displayError: undefined }));
         adopted = true;
         if (metrics) {
@@ -524,7 +526,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
       displayRunning = true;
       // This slot owns failures and URL cleanup; mutation/save queues never join image work.
       void renderPreview(intent.doc, intent.quality, intent.geometryId, intent.side, valid, intent.mode,
-        intent.pointColorRangeIndex, intent.sharpenPreview).catch(cause => {
+        intent.pointColorRangeIndex, intent.sharpenPreview, intent.retainedScopeData).catch(cause => {
         if (!valid()) return;
         if (cause instanceof RawSuperseded) {
           if (cause.reason === 'revision') resyncPreview(valid);
@@ -556,7 +558,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
       });
     };
     resyncPreviewRef.current = () => resyncPreview();
-    const displayPreview = (doc: RawDocument, valid = current) => {
+    const displayPreview = (doc: RawDocument, valid = current, retainedScopeData?: RawPreviewScopes) => {
       if (!current() || !valid() || saver?.mixerInteracting || curvePresentation.current.active) return;
       // Rect/angle do not change crop-edit pixels. Keep the paired bitmap and give
       // input/readback priority; request one official Full at the settled boundary.
@@ -584,7 +586,8 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
         && editor.confirmed.revision === doc.revision;
       displayPending = { doc, valid: acknowledged, generation: displayGeneration, quality, geometryId, side,
         mode: cropMode ? 'crop-edit' : 'whole', ...(rangeIndex === undefined ? {} : { pointColorRangeIndex: rangeIndex }),
-        ...(sharpenPreview === undefined ? {} : { sharpenPreview }) };
+        ...(sharpenPreview === undefined ? {} : { sharpenPreview }),
+        ...(retainedScopeData === undefined ? {} : { retainedScopeData }) };
       pumpDisplay();
       if (!sharpenPreview && !sharpenPreviewRestoringRef.current) { region.refresh(); overlay.refresh(); }
     };
@@ -601,7 +604,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
       }
       displayPreview(editor.confirmed); evaluateAuto();
     };
-    viewRef.current = (view) => {
+    viewRef.current = (view, retainedScopeData) => {
       if (view) {
         latestView = cropMode ? { ...view, fit: false } : view;
         if (!cropMode) auto?.viewChanged(view);
@@ -617,7 +620,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
       revisionResyncs = 0;
       invalidateDisplay();
       if (editor.unsettled) return;
-      displayPreview(editor.confirmed);
+      displayPreview(editor.confirmed, current, retainedScopeData);
     };
     const notify = () => {
       if (!current() || !editor) return;
@@ -805,13 +808,12 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
               publishedFrame = { revision: doc.revision, quality: frame.quality ?? 'draft', frame: frame.frame };
               wholeSurfaces.current.after = { url: candidate, doc: { ...doc }, frame: frame.frame,
                 quality: frame.quality ?? 'draft', maxSide: target.maxSide,
-                scopeData: target.pointColorRangeIndex === undefined ? frame.scopeData ?? undefined
-                  : wholeSurfaces.current.after?.scopeData,
+                scopeData: target.pointColorRangeIndex === undefined ? frame.scopeData ?? undefined : owner.baseline?.scopeData,
                 ...(target.pointColorRangeIndex === undefined ? {} : { pointColorRangeIndex: target.pointColorRangeIndex }) };
             }
             setState(previous => previous && previous.assetId === assetId ? { ...previous, url: candidate,
               width: frame.width, height: frame.height, frame: frame.frame, quality: frame.quality ?? 'draft',
-              scopeData: target.pointColorRangeIndex === undefined ? frame.scopeData ?? undefined : previous.scopeData,
+              scopeData: target.pointColorRangeIndex === undefined ? frame.scopeData ?? undefined : owner.baseline?.scopeData,
               imageRevision: doc.revision, displayError: undefined } : previous);
             overlay.refresh();
           }).catch(cause => {
@@ -1644,7 +1646,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
     wholeSurfaces.current.after = undefined;
     overlayRef.current?.clear();
     if (visible?.url) setState(previous => previous ? { ...previous, url: undefined, width: undefined, height: undefined } : previous);
-    viewRef.current();
+    viewRef.current(undefined, visible?.scopeData);
   };
   useEffect(() => {
     if (sharpenPreviewRef.current !== null && (beforeRequested || visible?.cropMode)) setSharpenPreview(null);
@@ -1693,7 +1695,8 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
     targetedChannel.current = curveChannel;
     curvePresentation.current = { active: true, sequence: 0, displayedSequence: -1, baseline: {
       url: visible.url, width: visible.width, height: visible.height, frame: visible.frame, quality: visible.quality,
-      imageRevision: visible.imageRevision, surface: wholeSurfaces.current.after ? { ...wholeSurfaces.current.after } : undefined,
+      imageRevision: visible.imageRevision, scopeData: visible.scopeData,
+      surface: wholeSurfaces.current.after ? { ...wholeSurfaces.current.after } : undefined,
     }, target: { ...point } };
     return true;
   };
@@ -1706,7 +1709,8 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
     setMixerTargetValues({});
     curvePresentation.current = { active: true, sequence: 0, displayedSequence: -1, baseline: {
       url: visible.url, width: visible.width, height: visible.height, frame: visible.frame, quality: visible.quality,
-      imageRevision: visible.imageRevision, surface: wholeSurfaces.current.after ? { ...wholeSurfaces.current.after } : undefined,
+      imageRevision: visible.imageRevision, scopeData: visible.scopeData,
+      surface: wholeSurfaces.current.after ? { ...wholeSurfaces.current.after } : undefined,
     }, target: { ...point } };
     return true;
   };
@@ -1921,7 +1925,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
     && !saverRef.current?.saving && !saverRef.current?.moving && !saverRef.current?.error
     && !saverRef.current?.operationError && !saverRef.current?.historyError;
   return visible && { ...visible,
-    scopeData: beforeRequested ? beforeMatches && before?.status === 'ready' ? before.scopeData : undefined : visible.scopeData,
+    scopeData: beforeRequested ? beforeMatches && beforeSizeMatches && before?.status === 'ready' ? before.scopeData : undefined : visible.scopeData,
     pointColorRangeIndex: pointColorRange?.assetId === assetId ? pointColorRange.index : null,
     copySettings, pasteSettings,
     clipboardSettingIds: clipboardInfo?.engine === 'lightcraft' ? clipboardInfo.selectedIds : [],
@@ -2068,7 +2072,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
       if (!started) return;
       curvePresentation.current = { active: true, sequence: 0, displayedSequence: -1, baseline: {
         url: visible?.url, width: visible?.width, height: visible?.height, frame: visible?.frame,
-        quality: visible?.quality, imageRevision: visible?.imageRevision,
+        quality: visible?.quality, imageRevision: visible?.imageRevision, scopeData: visible?.scopeData,
         surface: wholeSurfaces.current.after ? { ...wholeSurfaces.current.after } : undefined,
       } };
     },
@@ -2093,7 +2097,8 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
       if (!saver.beginPointColorInteraction(control, value)) return false;
       curvePresentation.current = { active: true, sequence: 0, displayedSequence: -1, baseline: {
         url: visible.url, width: visible.width, height: visible.height, frame: visible.frame, quality: visible.quality,
-        imageRevision: visible.imageRevision, surface: wholeSurfaces.current.after ? { ...wholeSurfaces.current.after } : undefined,
+        imageRevision: visible.imageRevision, scopeData: visible.scopeData,
+        surface: wholeSurfaces.current.after ? { ...wholeSurfaces.current.after } : undefined,
       } };
       return true;
     },

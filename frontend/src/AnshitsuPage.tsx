@@ -193,7 +193,8 @@ export function AnshitsuPage() {
     initialGpu?.assetId === assetId && initialGpu.usable);
   const rawDocument = useRawDocument(usesLightcraft && activeDetail ? assetId : null, viewerShowsBefore);
   const scopeRegionDisplay = usesLightcraft ? selectRawRegionDisplay(rawDocument?.regionDisplay,
-    rawDocument?.frame?.geometryId, viewerShowsBefore) : undefined;
+    viewerShowsBefore ? rawDocument?.beforeFrame?.geometryId ?? rawDocument?.frame?.geometryId : rawDocument?.frame?.geometryId,
+    viewerShowsBefore) : undefined;
   const rawScopeData = scopeRegionDisplay
     ? (viewerShowsBefore ? scopeRegionDisplay.wholeBefore?.scopeData : scopeRegionDisplay.wholeAfter.scopeData)
     : rawDocument?.scopeData;

@@ -1016,9 +1016,15 @@ describe('RAW native Before cache', () => {
     expect(current?.url).not.toBe(previousUrl);
     expect(current?.scopeData?.histogram?.r[87]).toBe(9);
     expect(current?.scopeData?.waveform[87]).toBe(87);
+    const replayed = deferred<api.RawFrame>();
+    vi.mocked(api.rawPreview).mockReturnValueOnce(replayed.promise);
     act(() => current!.cancelCurveInteraction()); await flush();
     expect(current?.scopeData?.histogram?.r[12]).toBe(3);
     expect(current?.scopeData?.waveform[12]).toBe(12);
+    await act(async () => { replayed.resolve({ blob: new Blob(['replayed']), width: 16, height: 12, epoch: 1, sequence: 4,
+      scopeData: previewScopes(draftHistogram, 87) }); await flush(); });
+    expect(current?.scopeData?.histogram?.r[87]).toBe(9);
+    expect(current?.scopeData?.waveform[87]).toBe(87);
   });
   it('clears an interaction Scope when the restored baseline has none', async () => {
     const draftHistogram = { r: new Uint32Array(256), g: new Uint32Array(256), b: new Uint32Array(256), y: new Uint32Array(256) };
@@ -1037,6 +1043,34 @@ describe('RAW native Before cache', () => {
     expect(current?.scopeData?.waveform[77]).toBe(77);
     act(() => current!.cancelCurveInteraction()); await flush();
     expect(current?.scopeData).toBeUndefined();
+  });
+  it('restores the baseline Scope when its crop-edit image has no Whole Surface', async () => {
+    const baseHistogram = { r: new Uint32Array(256), g: new Uint32Array(256), b: new Uint32Array(256), y: new Uint32Array(256) };
+    const draftHistogram = { r: new Uint32Array(256), g: new Uint32Array(256), b: new Uint32Array(256), y: new Uint32Array(256) };
+    baseHistogram.r[15] = 2; draftHistogram.r[69] = 6;
+    const crop: api.RawCrop = { geometry: { rect: { x0: .2, y0: .2, x1: .8, y1: .8 }, angle: 0 },
+      aspect: null, flip_h: false, flip_v: false };
+    vi.mocked(api.readRawSettings).mockImplementation(async doc => ({ ...rawSettings(doc), crop, orientation: 'Normal' }));
+    vi.mocked(api.rawPreview).mockImplementation(async (_doc, sequence, _signal, kind = 'after', target, interaction) => ({
+      blob: new Blob(['preview']), width: 16, height: 12, epoch: 1, sequence, kind, quality: target?.quality ?? 'full',
+      scopeData: interaction ? previewScopes(draftHistogram, 69)
+        : target?.mode === 'crop-edit' ? null : previewScopes(baseHistogram, 15),
+      frame: { geometryId: target?.mode === 'crop-edit' ? 'e'.repeat(64) : 'a'.repeat(64),
+        nativeWidth: 4000, nativeHeight: 3000, aspect: 4 / 3, fullWidth: 16, fullHeight: 12, window: null },
+      ...(target?.mode === 'crop-edit' ? { cropDisplay: { canonicalGeometry: { crop, orientation: 'Normal' as const },
+        settingsFingerprint: 'a'.repeat(64), bitmapSpace: 'oriented-warped-unstraightened-flipped' as const } } : {}),
+    }));
+    await render('crop-baseline-scope'); await flush();
+    expect(current?.scopeData?.histogram.r[15]).toBe(2);
+    await act(async () => { await current!.crop.setMode(true); await flush(); });
+    expect(current?.scopeData?.histogram.r[15]).toBe(2);
+    act(() => current!.beginCurveInteraction('master')); await flush();
+    act(() => current!.updateCurveInteraction([{ x: 0, y: 0 }, { x: .5, y: .7 }, { x: 1, y: 1 }]));
+    await new Promise(resolve => setTimeout(resolve, 60)); await flush();
+    expect(current?.scopeData?.histogram.r[69]).toBe(6);
+    act(() => current!.cancelCurveInteraction()); await flush();
+    expect(current?.scopeData?.histogram.r[15]).toBe(2);
+    expect(current?.scopeData?.waveform[15]).toBe(15);
   });
   it('keeps a newer curve Draft when an older decoded image finishes later', async () => {
     await render('a'); await flush();
@@ -1132,6 +1166,14 @@ describe('RAW native Before cache', () => {
     await act(async () => { pendingBefore.resolve({ blob: new Blob(['before']), width: 16, height: 12, epoch: 1, sequence: 2,
       kind: 'before', key: 'b'.repeat(64), scopeData: previewScopes(beforeHistogram, 90),
       frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4 / 3, fullWidth: 16, fullHeight: 12, window: null } }); await flush(); });
+    expect(current?.scopeData?.histogram.r[90]).toBe(9);
+    expect(current?.scopeData?.waveform[90]).toBe(90);
+    act(() => current!.changeControls({ 'light.exposure': 0.5 }));
+    expect(current?.beforeStatus).toBe('ready');
+    expect(current?.beforeUrl).toBeUndefined();
+    expect(current?.scopeData).toBeUndefined();
+    act(() => current!.flushControls()); await flush();
+    expect(current?.beforeUrl).toBeTruthy();
     expect(current?.scopeData?.histogram.r[90]).toBe(9);
     expect(current?.scopeData?.waveform[90]).toBe(90);
     await render('scope-sync', false); await flush();
@@ -1427,6 +1469,30 @@ describe('RAW document lifetime', () => {
     expect(current?.scopeData?.histogram?.r[18]).toBe(4);
     expect(current?.scopeData?.waveform[18]).toBe(18);
     await act(async () => { current!.cancelPointColorInteraction(); }); await flush();
+  });
+
+  it('keeps the adopted Scope aligned through a sharpen Whole Preview and refreshes it on ordinary return', async () => {
+    const scopeA = { r: new Uint32Array(256), g: new Uint32Array(256), b: new Uint32Array(256), y: new Uint32Array(256) };
+    const scopeB = { r: new Uint32Array(256), g: new Uint32Array(256), b: new Uint32Array(256), y: new Uint32Array(256) };
+    scopeA.r[21] = 4; scopeB.r[82] = 8;
+    let ordinarySequence = 0;
+    vi.mocked(api.rawPreview).mockImplementation(async (_doc, sequence, _signal, kind = 'after', target) => ({
+      blob: new Blob(['preview']), width: 16, height: 12, epoch: 1, sequence, kind,
+      scopeData: target?.sharpenPreview ? null : previewScopes(ordinarySequence++ === 0 ? scopeA : scopeB,
+        ordinarySequence === 1 ? 21 : 82),
+      quality: target?.quality ?? 'full',
+      frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4 / 3,
+        fullWidth: 16, fullHeight: 12, window: null },
+    }));
+    await render('scope-sharpen'); await flush();
+    expect(current?.scopeData?.histogram.r[21]).toBe(4);
+    act(() => current!.setSharpenPreview('detail')); await flush();
+    expect(vi.mocked(api.rawPreview).mock.calls.at(-1)?.[4]?.sharpenPreview).toBe('detail');
+    expect(current?.scopeData?.histogram.r[21]).toBe(4);
+    expect(current?.scopeData?.waveform[21]).toBe(21);
+    act(() => current!.setSharpenPreview(null)); await flush();
+    expect(current?.scopeData?.histogram.r[82]).toBe(8);
+    expect(current?.scopeData?.waveform[82]).toBe(82);
   });
 
   it('discards an acknowledged Point Color draft through the common Workspace endpoint', async () => {
