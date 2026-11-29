@@ -1739,10 +1739,10 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..0910d257686091c92f5a49dca3071f52
              }
 diff --git a/crates/mcp/src/waveform.rs b/crates/mcp/src/waveform.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..90cfa9394a77cabd05c3b5193c6eaf4f975793f9
+index 0000000000000000000000000000000000000000..b37b5638a3393a6dd44adac650724c6293fce121
 --- /dev/null
 +++ b/crates/mcp/src/waveform.rs
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,188 @@
 +//! Sample display-encoded RGB pixels into the shared Waveform and RGB Parade grid.
 +
 +use lightcraft_raster::Rgba8;
@@ -1851,6 +1851,27 @@ index 0000000000000000000000000000000000000000..90cfa9394a77cabd05c3b5193c6eaf4f
 +    }
 +
 +    #[test]
++    fn three_sample_columns_expand_without_mixing_their_distributions() {
++        let image = Rgba8::from_fn(3, 1, |x, _| match x {
++            0 => [0, 4, 8, 255],
++            1 => [64, 128, 192, 255],
++            _ => [252, 240, 200, 255],
++        });
++        let waveform = Waveform::from_rgba8(&image);
++        let regions = [(0, 42, [0, 1, 2]), (43, 84, [16, 32, 48]), (85, 127, [63, 60, 50])];
++
++        for (first, last, levels) in regions {
++            for column in first..=last {
++                for (plane, level) in levels.into_iter().enumerate() {
++                    assert_eq!(waveform.cell(plane, column, level), 1);
++                    assert_eq!((0..LEVELS).map(|other| waveform.cell(plane, column, other) as usize).sum::<usize>(), 1);
++                }
++            }
++        }
++        assert_eq!(regions.iter().map(|(first, last, _)| last - first + 1).sum::<usize>(), COLUMNS);
++    }
++
++    #[test]
 +    fn axis_sampling_is_bounded_for_extreme_aspect_ratios() {
 +        for (width, height) in [(2048, 2048), (2048, 1), (1, 2048)] {
 +            let nx = width.min(MAX_AXIS_SAMPLES);
@@ -1866,6 +1887,27 @@ index 0000000000000000000000000000000000000000..90cfa9394a77cabd05c3b5193c6eaf4f
 +        let image = Rgba8::filled(2048, 2048, [255, 0, 127, 0]);
 +        let waveform = Waveform::from_rgba8(&image);
 +        assert_eq!((0..COLUMNS).map(|x| waveform.cell(0, x, 63) as usize).sum::<usize>(), 1024 * 976);
++
++        let landscape = Rgba8::from_fn(2048, 1, |_, _| [80, 120, 200, 0]);
++        let landscape_waveform = Waveform::from_rgba8(&landscape);
++        for column in 0..COLUMNS {
++            assert_eq!(landscape_waveform.cell(0, column, 20), 8);
++            assert_eq!(landscape_waveform.cell(1, column, 30), 8);
++            assert_eq!(landscape_waveform.cell(2, column, 50), 8);
++        }
++
++        let portrait = Rgba8::from_fn(1, 2048, |_, y| {
++            if y < 1024 { [0, 40, 80, 0] } else { [252, 200, 160, 0] }
++        });
++        let portrait_waveform = Waveform::from_rgba8(&portrait);
++        for column in 0..COLUMNS {
++            assert_eq!(portrait_waveform.cell(0, column, 0), 1024);
++            assert_eq!(portrait_waveform.cell(0, column, 63), 1024);
++            assert_eq!(portrait_waveform.cell(1, column, 10), 1024);
++            assert_eq!(portrait_waveform.cell(1, column, 50), 1024);
++            assert_eq!(portrait_waveform.cell(2, column, 20), 1024);
++            assert_eq!(portrait_waveform.cell(2, column, 40), 1024);
++        }
 +    }
 +
 +    #[test]
