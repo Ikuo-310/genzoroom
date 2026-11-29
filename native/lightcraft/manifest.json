@@ -24,9 +24,9 @@
         "crates/pipeline/src/lib.rs",
         "crates/ui-egui/src/render.rs"
       ],
-      "sha256": "9e067abb12715612d92b3a5d1f747dfd82660d9abc0df01a5ae073af53067f17",
+      "sha256": "2f7e4521af527e2e0132470116a9bb23aadb81a63d1f6f4f3a7a7d715f262150",
       "files": 19,
-      "insertions": 1666,
+      "insertions": 1663,
       "deletions": 45
     }
   ],

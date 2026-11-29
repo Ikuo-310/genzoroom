@@ -1486,7 +1486,7 @@ index 7cc61a31863f15eff39e41516926d4ee4fb62f3c..e80c488bdbeee041063b4e4247cd4d84
 +    assert_eq!(h.session.execute("develop.get", &json!({"id": id})).unwrap(), before);
 +}
 diff --git a/crates/mcp/src/tools.rs b/crates/mcp/src/tools.rs
-index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..6bdc122c227e88c3e7482683da7ff9c25e5f3c15 100644
+index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..873e66d3aa7ccc62c1b9c9dbbd19fb91efc81a3e 100644
 --- a/crates/mcp/src/tools.rs
 +++ b/crates/mcp/src/tools.rs
 @@ -63,12 +63,19 @@ impl ToolResult {
@@ -1642,7 +1642,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..6bdc122c227e88c3e7482683da7ff9c2
      if let Err(e) = check_save_path(b, args) {
          return ToolResult::error(e);
      }
-@@ -557,13 +638,44 @@ fn render_photo(b: &mut dyn Backend, args: &Value) -> ToolResult {
+@@ -557,13 +638,41 @@ fn render_photo(b: &mut dyn Backend, args: &Value) -> ToolResult {
          Err(e) => return ToolResult::error(e),
      };
      let path = tmp.file.to_string_lossy().to_string();
@@ -1675,13 +1675,10 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..6bdc122c227e88c3e7482683da7ff9c2
 +    }
      meta["id"] = json!(id);
 -    image_result(&tmp.file, None, args.get("format").and_then(Value::as_str).unwrap_or("png"), args.get("path").and_then(Value::as_str), meta)
-+    let waveform = meta.get("_genzoroom_waveform").and_then(Value::as_str).map(str::to_string);
-+    if let Some(object) = meta.as_object_mut() {
-+        object.remove("_genzoroom_waveform");
-+    }
++    let waveform = meta.as_object_mut().and_then(|object| object.remove("_genzoroom_waveform"));
 +    let mut result = image_result(&tmp.file, None, args.get("format").and_then(Value::as_str).unwrap_or("png"), args.get("path").and_then(Value::as_str), meta);
 +    if !result.is_error
-+        && let Some(waveform) = waveform
++        && let Some(waveform) = waveform.as_ref().and_then(Value::as_str)
 +    {
 +        result.content.push(json!({"type":"text", "text":format!("genzoroom-waveform-v2:{waveform}")}));
 +    }
@@ -1689,7 +1686,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..6bdc122c227e88c3e7482683da7ff9c2
  }
  
  fn screenshot(b: &mut dyn Backend, args: &Value) -> ToolResult {
-@@ -609,6 +721,88 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
+@@ -609,6 +718,88 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
          return ToolResult::from(exec(b, &rest.replace('_', "."), args.clone()));
      }
      match name {
@@ -1778,7 +1775,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..6bdc122c227e88c3e7482683da7ff9c2
          "list_commands" | "command_list" => {
              let filter = s("filter").unwrap_or("").to_lowercase();
              let enabled_only = args.get("enabled_only").and_then(Value::as_bool).unwrap_or(false);
-@@ -632,6 +826,15 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
+@@ -632,6 +823,15 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
              Some(c) => ToolResult::from(exec(b, c, args.get("params").cloned().filter(|p| !p.is_null()).unwrap_or(json!({})))),
              None => ToolResult::error("missing `id`"),
          },
@@ -1794,7 +1791,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..6bdc122c227e88c3e7482683da7ff9c2
          "command_batch" => {
              let Some(steps) = args.get("steps").and_then(Value::as_array) else { return ToolResult::error("missing `steps`") };
              let stop = args.get("stop_on_error").and_then(Value::as_bool).unwrap_or(true);
-@@ -664,11 +867,15 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
+@@ -664,11 +864,15 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
          }
          "doc_inspect" => ToolResult::from(doc_inspect(b)),
          "render_preview" => {
@@ -1812,7 +1809,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..6bdc122c227e88c3e7482683da7ff9c2
          }
          "run_command" => match s("command") {
              Some(c) => ToolResult::from(exec(b, c, args.get("params").cloned().filter(|p| !p.is_null()).unwrap_or(json!({})))),
-@@ -759,7 +966,7 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
+@@ -759,7 +963,7 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
                  exec(b, "crop.set", obj(args, &["rect", "angle"]))
              }
          })),
