@@ -2,7 +2,7 @@
   "patches": [
     {
       "file": "patches/0001-v0.20.0-whole-frame.patch",
-      "purpose": "Expose Whole/Region rendering, Histogram metadata and headless resident release, admission and retirement",
+      "purpose": "Expose Whole/Region rendering, Histogram metadata, headless resident lifecycle and WFM CPU aggregation",
       "targets": [
         "Cargo.lock",
         "crates/engine/src/cmd/develop.rs",
@@ -19,13 +19,14 @@
         "crates/mcp/src/region_schema.json",
         "crates/mcp/src/tests.rs",
         "crates/mcp/src/tools.rs",
+        "crates/mcp/src/waveform.rs",
         "crates/pipeline/src/geometry.rs",
         "crates/pipeline/src/lib.rs",
         "crates/ui-egui/src/render.rs"
       ],
-      "sha256": "4201676eacbd2ffb91ef78da675cad06e36ba38abf3064579f62b666f89864d0",
-      "files": 18,
-      "insertions": 1379,
+      "sha256": "84a2e6aa4d6a385fe1f6251707c62832bd8a98c7ab80483d00383f3af2e68a0b",
+      "files": 19,
+      "insertions": 1526,
       "deletions": 41
     }
   ],

@@ -727,17 +727,20 @@ index 11de914173043a86ea701ee0f9d55a89e92f2add..6e42525f7fb8ad4c32c6a1ded858b160
              "app.export" => self.export(&p),
              m if m.starts_with("ui.") || m == "app.quit" => {
 diff --git a/crates/mcp/src/lib.rs b/crates/mcp/src/lib.rs
-index 4f9251bcba216893241308d83f9f92ea8fc8e204..8fc1e1780e3e0083710210c33d01a37d5eb2f288 100644
+index 4f9251bcba216893241308d83f9f92ea8fc8e204..41eddf3a6100e8b7f03575f07e69bdf47816b852 100644
 --- a/crates/mcp/src/lib.rs
 +++ b/crates/mcp/src/lib.rs
-@@ -19,6 +19,7 @@
+@@ -19,8 +19,10 @@
  mod backend;
  mod base64;
  mod headless;
 +mod preview;
  mod server;
  mod tools;
++mod waveform;
  
+ pub use backend::{Backend, ProgressHook, Remote};
+ pub use base64::{base64_decode, base64_encode};
 diff --git a/crates/mcp/src/preview.rs b/crates/mcp/src/preview.rs
 new file mode 100644
 index 0000000000000000000000000000000000000000..89d6d8b87d87bd80a979421bbb2f37368c2bbd94
@@ -1734,6 +1737,158 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..0910d257686091c92f5a49dca3071f52
              if let Some(m) = args.get("max_side") {
                  a["size"] = m.clone();
              }
+diff --git a/crates/mcp/src/waveform.rs b/crates/mcp/src/waveform.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..90cfa9394a77cabd05c3b5193c6eaf4f975793f9
+--- /dev/null
++++ b/crates/mcp/src/waveform.rs
+@@ -0,0 +1,146 @@
++//! Sample display-encoded RGB pixels into the shared Waveform and RGB Parade grid.
++
++use lightcraft_raster::Rgba8;
++
++pub const COLUMNS: usize = 128;
++pub const LEVELS: usize = 64;
++pub const PLANES: usize = 3;
++pub const CELLS: usize = PLANES * COLUMNS * LEVELS;
++pub const PACKED_BYTES: usize = CELLS * 2;
++const MAX_SAMPLES: usize = 1_000_000;
++const MAX_AXIS_SAMPLES: usize = 1024;
++
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct Waveform {
++    cells: [u16; CELLS],
++}
++
++fn bump(cells: &mut [u16; CELLS], plane: usize, column: usize, level: usize) {
++    let index = (plane * COLUMNS + column) * LEVELS + level;
++    cells[index] = cells[index].saturating_add(1);
++}
++
++impl Waveform {
++    pub fn from_rgba8(image: &Rgba8) -> Self {
++        let mut result = Self { cells: [0; CELLS] };
++        if image.width == 0 || image.height == 0 {
++            return result;
++        }
++
++        let nx = image.width.min(MAX_AXIS_SAMPLES);
++        let ny = image.height.min((MAX_SAMPLES / nx).max(1));
++        for sample_y in 0..ny {
++            let y = ((2 * sample_y + 1) * image.height) / (2 * ny);
++            for sample_x in 0..nx {
++                let x = ((2 * sample_x + 1) * image.width) / (2 * nx);
++                let pixel = image.get(x, y);
++                let column = if nx >= COLUMNS {
++                    sample_x * COLUMNS / nx
++                } else {
++                    sample_x
++                };
++                for (plane, value) in pixel[..3].iter().copied().enumerate() {
++                    let level = (value >> 2) as usize;
++                    bump(&mut result.cells, plane, column, level);
++                }
++            }
++        }
++
++        if nx < COLUMNS {
++            let sampled = result.cells;
++            for plane in 0..PLANES {
++                for column in 0..COLUMNS {
++                    let source = (2 * column + 1) * nx / (2 * COLUMNS);
++                    let destination = (plane * COLUMNS + column) * LEVELS;
++                    let origin = (plane * COLUMNS + source) * LEVELS;
++                    result.cells[destination..destination + LEVELS]
++                        .copy_from_slice(&sampled[origin..origin + LEVELS]);
++                }
++            }
++        }
++        result
++    }
++
++    pub fn packed_le(&self) -> [u8; PACKED_BYTES] {
++        let mut bytes = [0; PACKED_BYTES];
++        for (index, value) in self.cells.iter().copied().enumerate() {
++            let offset = index * 2;
++            bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
++        }
++        bytes
++    }
++
++    #[cfg(test)]
++    fn cell(&self, plane: usize, column: usize, level: usize) -> u16 {
++        self.cells[(plane * COLUMNS + column) * LEVELS + level]
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn channels_levels_and_horizontal_columns_are_independent() {
++        let image = Rgba8::from_fn(128, 1, |x, _| {
++            if x < 64 { [0, 4, 252, 0] } else { [255, 128, 3, 255] }
++        });
++        let waveform = Waveform::from_rgba8(&image);
++        assert_eq!(waveform.cell(0, 0, 0), 1);
++        assert_eq!(waveform.cell(1, 0, 1), 1);
++        assert_eq!(waveform.cell(2, 0, 63), 1);
++        assert_eq!(waveform.cell(0, 127, 63), 1);
++        assert_eq!(waveform.cell(1, 127, 32), 1);
++        assert_eq!(waveform.cell(2, 127, 0), 1);
++    }
++
++    #[test]
++    fn narrow_images_expand_each_sample_across_the_output() {
++        let image = Rgba8::from_fn(1, 1, |_, _| [8, 128, 252, 0]);
++        let waveform = Waveform::from_rgba8(&image);
++        for column in 0..COLUMNS {
++            assert_eq!(waveform.cell(0, column, 2), 1);
++            assert_eq!(waveform.cell(1, column, 32), 1);
++            assert_eq!(waveform.cell(2, column, 63), 1);
++        }
++    }
++
++    #[test]
++    fn axis_sampling_is_bounded_for_extreme_aspect_ratios() {
++        for (width, height) in [(2048, 2048), (2048, 1), (1, 2048)] {
++            let nx = width.min(MAX_AXIS_SAMPLES);
++            let ny = height.min((MAX_SAMPLES / nx).max(1));
++            assert!(nx * ny <= MAX_SAMPLES);
++            for index in 0..nx {
++                assert!(((2 * index + 1) * width) / (2 * nx) < width);
++            }
++            for index in 0..ny {
++                assert!(((2 * index + 1) * height) / (2 * ny) < height);
++            }
++        }
++        let image = Rgba8::filled(2048, 2048, [255, 0, 127, 0]);
++        let waveform = Waveform::from_rgba8(&image);
++        assert_eq!((0..COLUMNS).map(|x| waveform.cell(0, x, 63) as usize).sum::<usize>(), 1024 * 976);
++    }
++
++    #[test]
++    fn binary_is_fixed_length_plane_column_level_little_endian() {
++        let mut waveform = Waveform { cells: [0; CELLS] };
++        waveform.cells[0] = 0x1234;
++        waveform.cells[(COLUMNS + 2) * LEVELS + 3] = 0xabcd;
++        waveform.cells[CELLS - 1] = 0x9876;
++        let bytes = waveform.packed_le();
++        assert_eq!(bytes.len(), 49_152);
++        assert_eq!(&bytes[..2], &[0x34, 0x12]);
++        assert_eq!(&bytes[((COLUMNS + 2) * LEVELS + 3) * 2..][..2], &[0xcd, 0xab]);
++        assert_eq!(&bytes[PACKED_BYTES - 2..], &[0x76, 0x98]);
++    }
++
++    #[test]
++    fn counters_saturate() {
++        let mut cells = [0; CELLS];
++        cells[0] = u16::MAX;
++        bump(&mut cells, 0, 0, 0);
++        assert_eq!(cells[0], u16::MAX);
++    }
++}
 diff --git a/crates/pipeline/src/geometry.rs b/crates/pipeline/src/geometry.rs
 index 5d8a07489a81ea3a77564450beccbf7fcb431932..8b827bf0fe9498bb8e86275010064b093733c8e3 100644
 --- a/crates/pipeline/src/geometry.rs
