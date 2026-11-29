@@ -2646,14 +2646,37 @@ def test_histogram_validator_does_not_recheck_native_bin_sum():
     metadata["histogram"]["samples"] = 191
     text["text"] = json.dumps(metadata)
     validated = _validate_png(result, 1, 1024)
-    assert int.from_bytes(validated[4].histogram[-4:], "little") == 191
+    expected_histogram = bytearray(module.HISTOGRAM_BYTES)
+    for offset in (30, 256 + 50, 512 + 80, 768 + 42):
+        expected_histogram[offset * 4:offset * 4 + 4] = (192).to_bytes(4, "little")
+    expected_histogram[-4:] = (191).to_bytes(4, "little")
+    assert validated[4].histogram == bytes(expected_histogram)
+    assert validated[4].waveform == _WAVEFORM_FIXTURE
 
 
-def test_special_whole_preview_requires_two_contents_and_does_not_retain_scope():
+def test_special_whole_preview_validates_histogram_without_packing_scope(monkeypatch):
+    packed_formats = []
+    original_pack = module.struct.pack
+    def track_pack(format, *values):
+        packed_formats.append(format)
+        return original_pack(format, *values)
+    monkeypatch.setattr(module.struct, "pack", track_pack)
+
     result = image_result()
     result["content"].pop()
     validated = _validate_png(result, 1, 1024, include_scope=False)
     assert validated[4] is None
+    assert "<1025I" not in packed_formats
+
+    invalid_histogram = image_result()
+    invalid_histogram["content"].pop()
+    metadata = json.loads(invalid_histogram["content"][1]["text"])
+    metadata["histogram"]["r"][30] = -1
+    invalid_histogram["content"][1]["text"] = json.dumps(metadata)
+    with pytest.raises(LightCraftError, match="^lightcraft_invalid_preview$"):
+        _validate_png(invalid_histogram, 1, 1024, include_scope=False)
+    assert "<1025I" not in packed_formats
+
     result["content"].append({"type": "text", "text": module.WAVEFORM_PREFIX + base64.b64encode(bytes(module.WAVEFORM_BYTES)).decode("ascii")})
     with pytest.raises(LightCraftError, match="^lightcraft_invalid_preview$"):
         _validate_png(result, 1, 1024, include_scope=False)

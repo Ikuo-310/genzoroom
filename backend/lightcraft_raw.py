@@ -623,16 +623,17 @@ def _validate_png(result, photo_id, max_side, kind="after", before_fingerprint=N
         samples = histogram["samples"]
         if type(samples) is not int or not 0 < samples <= 0xffffffff:
             raise ValueError()
-        bins = []
+        bins = [] if include_scope else None
         for channel in channels:
             values = histogram[channel]
             if not isinstance(values, list) or len(values) != HISTOGRAM_BINS or \
                     any(type(value) is not int or not 0 <= value <= 0xffffffff for value in values):
                 raise ValueError()
-            bins.extend(values)
-        histogram_data = struct.pack("<1025I", *bins, samples)
+            if bins is not None:
+                bins.extend(values)
         scope_data = None
         if include_scope:
+            histogram_data = struct.pack("<1025I", *bins, samples)
             waveform_text = content[2].get("text")
             if content[2].get("type") != "text" or not isinstance(waveform_text, str) or \
                     not waveform_text.startswith(WAVEFORM_PREFIX):
