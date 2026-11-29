@@ -31,7 +31,7 @@ beforeEach(() => {
   vi.mocked(api.beginRawCurveInteraction).mockResolvedValue('a'.repeat(32));
   vi.mocked(api.cancelRawCurveInteraction).mockResolvedValue();
   vi.mocked(api.updateRawTargetedCurve).mockResolvedValue({ sequence: 1, points: [{ x: 0, y: 0 }, { x: .5, y: .6 }, { x: 1, y: 1 }] });
-  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1 });
+  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1 , scopeData: null});
   vi.mocked(api.saveRawHistory).mockImplementation(async request => rawHistoryResult(request));
   vi.mocked(api.setRawControls).mockImplementation(async (doc, patch) => {
     const previous = doc as api.RawSettings, values = { ...previous.values, ...patch };
@@ -175,7 +175,7 @@ it('keeps one curve Preview in flight and sends only the latest pending points a
   saver.updateCurveInteraction(points(.6), target);
   await vi.advanceTimersByTimeAsync(500); await drain();
   expect(api.rawPreview).toHaveBeenCalledOnce();
-  first.resolve({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1 });
+  first.resolve({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1 , scopeData: null});
   await drain();
   expect(curvePreview).toHaveBeenCalledWith(expect.anything(), expect.anything(), 1, target);
   await vi.advanceTimersByTimeAsync(49); await drain();

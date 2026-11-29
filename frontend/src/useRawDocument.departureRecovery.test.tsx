@@ -34,7 +34,7 @@ beforeEach(() => {
   vi.mocked(api.createRawWorkspace).mockResolvedValue('workspace-a');
   vi.mocked(api.openRawDocument).mockImplementation(async (workspaceId, assetId) => ({
     workspaceId, assetId, handle: assetId, generation: 1, documentToken: assetId, revision: 1 }));
-  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1 });
+  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1 , scopeData: null});
   vi.mocked(api.readRawDocument).mockImplementation(async doc => doc);
   vi.mocked(api.readRawSettings).mockImplementation(async doc => rawSettings(doc));
   vi.mocked(api.readRawHistory).mockImplementation(async doc => rawHistoryData(doc));

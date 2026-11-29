@@ -20,6 +20,11 @@ import { isJpegEditClipboard, readEditClipboard } from './editClipboard';
 import { frontendLogger } from './frontendLogging';
 import './style.css';
 
+function previewScopes(histogram: Omit<rawApi.RawPreviewScopes['histogram'], 'samples'>, marker: number): rawApi.RawPreviewScopes {
+  const waveform = new Uint16Array(24576); waveform[marker] = marker;
+  return { histogram: { ...histogram, samples: marker }, waveform };
+}
+
 const base: AssetDetail = { id: '12345678-1234-4234-9234-123456789abc', filename: 'a.DNG',
   date: '2026-10-22', thumbnail_url: '/thumb', preview_url: '/immich-viewing', format: 'DNG', is_raw: true, exif: {} };
 const jpeg = { ...base, id: '87654321-4321-4321-8321-cba987654321', filename: 'b.jpg', format: 'JPEG', is_raw: false };
@@ -92,7 +97,7 @@ beforeEach(async () => {
   vi.mocked(rawApi.setRawControls).mockReset().mockImplementation(async (doc, patch) => ({ ...rawSettings(doc),
     revision: doc.revision + 1, settingsFingerprint: String(doc.revision + 1).padStart(64, '0'),
     values: { ...((doc as rawApi.RawSettings).values ?? rawSettings(doc).values), ...patch } }));
-  vi.mocked(rawApi.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1 });
+  vi.mocked(rawApi.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1 , scopeData: null});
   commitHistory.mockReset().mockImplementation(async request => rawHistoryResult(request));
   vi.mocked(rawApi.saveRawHistory).mockReset().mockImplementation(async request => request.action === 'initialize'
     ? rawHistoryResult(request) : commitHistory(request));
@@ -131,7 +136,7 @@ it('keeps the Native Histogram shortcut available and plots the adopted Native d
   const r = new Uint32Array(256), g = new Uint32Array(256), b = new Uint32Array(256), y = new Uint32Array(256);
   r[42] = 100; g[88] = 80; b[173] = 60; y[120] = 50;
   vi.mocked(rawApi.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1,
-    histogram: { r, g, b, y } });
+    scopeData: previewScopes({ r, g, b, y }, 42) });
   await mount();
   const red = host.querySelector<HTMLButtonElement>('.histogram-channel-button.channel-r')!;
   expect(host.querySelector('[data-channel="r"]')?.getAttribute('d')).toContain('42,14');
@@ -478,7 +483,8 @@ it('wires native Before into the shared Viewer lazily without changing RAW edits
   let resolveBefore!: (frame: rawApi.RawFrame) => void;
   vi.mocked(rawApi.rawPreview).mockImplementation(async (_doc, _serial, _signal, kind = 'after') => kind === 'before'
     ? new Promise(resolve => { resolveBefore = resolve; })
-    : { blob: new Blob(), width: 16, height: 12, epoch: 1, sequence: 1, histogram: afterHistogram });
+    : { blob: new Blob(), width: 16, height: 12, epoch: 1, sequence: 1,
+      scopeData: previewScopes(afterHistogram, 35) });
   await mount();
   expect(rawApi.rawPreview).toHaveBeenCalledTimes(1);
   const saves = vi.mocked(rawApi.saveRawHistory).mock.calls.length;
@@ -488,7 +494,7 @@ it('wires native Before into the shared Viewer lazily without changing RAW edits
   expect(host.querySelector('.viewer-panel img')!.getAttribute('src')).toBe('blob:after');
   expect(host.textContent).toContain('Preparing Before');
   await act(async () => resolveBefore({ blob: new Blob(), width: 16, height: 12, epoch: 1, sequence: 1,
-    kind: 'before', key: 'b'.repeat(64), histogram: beforeHistogram })); await flush();
+    kind: 'before', key: 'b'.repeat(64), scopeData: previewScopes(beforeHistogram, 91) })); await flush();
   expect(host.querySelector('.viewer-panel img')!.getAttribute('src')).toBe('blob:before');
   expect(host.querySelector('[data-channel="r"]')?.getAttribute('d')).toContain('91,14');
   act(() => toggle.click()); act(() => toggle.click()); await flush();
@@ -502,13 +508,12 @@ it('pauses Show Range for Before and resumes the selected index without editing 
   const point = { lum: .42, chroma: .13, hue: 207.5, hue_shift: 0, sat_shift: 0, lum_shift: 0, variance: 0,
     range: 55, hue_range: 44, sat_range: 66, lum_range: 33 };
   const ordinaryHistogram = { r: new Uint32Array(256), g: new Uint32Array(256), b: new Uint32Array(256), y: new Uint32Array(256) };
-  const rangeHistogram = { r: new Uint32Array(256), g: new Uint32Array(256), b: new Uint32Array(256), y: new Uint32Array(256) };
-  ordinaryHistogram.r[31] = 100; rangeHistogram.r[210] = 100;
+  ordinaryHistogram.r[31] = 100;
   vi.mocked(rawApi.readRawSettings).mockImplementation(async doc => ({ ...rawSettings(doc), beforeKey: 'b'.repeat(64), point_colors: [point] }));
   vi.mocked(rawApi.rawPreview).mockImplementation(async (_doc, sequence, _signal, kind = 'after', target) => ({
     blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence, kind,
     ...(kind === 'before' ? { key: 'b'.repeat(64) } : {}), quality: target?.quality ?? 'full',
-    histogram: target?.pointColorRangeIndex === undefined ? ordinaryHistogram : rangeHistogram,
+    scopeData: target?.pointColorRangeIndex === undefined ? previewScopes(ordinaryHistogram, 31) : null,
     frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000,
       fullWidth: 16, fullHeight: 12, aspect: 4 / 3, window: null } }));
   await mount();
@@ -583,11 +588,10 @@ it('binds engine control specs to shared sliders and commits RAW values without 
 it('maps Alternate pointer previews for Sharpening controls and restores the ordinary Draft while dragging', async () => {
   vi.mocked(rawApi.readRawSettings).mockImplementation(async doc => ({ ...rawSettings(doc), process: 3 }));
   const ordinaryHistogram = { r: new Uint32Array(256), g: new Uint32Array(256), b: new Uint32Array(256), y: new Uint32Array(256) };
-  const overlayHistogram = { r: new Uint32Array(256), g: new Uint32Array(256), b: new Uint32Array(256), y: new Uint32Array(256) };
-  ordinaryHistogram.r[40] = 100; overlayHistogram.r[190] = 100;
+  ordinaryHistogram.r[40] = 100;
   vi.mocked(rawApi.rawPreview).mockImplementation(async (_doc, sequence, _signal, kind = 'after', target) => ({
     blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence, kind,
-    quality: target?.quality ?? 'full', histogram: target?.sharpenPreview ? overlayHistogram : ordinaryHistogram,
+    quality: target?.quality ?? 'full', scopeData: target?.sharpenPreview ? null : previewScopes(ordinaryHistogram, 40),
   }));
   await mount();
   const ordinaryPath = host.querySelector('[data-channel="r"]')?.getAttribute('d');
@@ -2497,7 +2501,7 @@ it('runs AW once through History, updates both WB values and Preview, and releas
 it('toggles Picker, cancels with Escape/other edits/Asset change, and submits one frozen displayed Whole point', async () => {
   vi.mocked(rawApi.rawPreview).mockImplementation(async (_doc, sequence, _signal, kind = 'after', target) => ({
     blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence, kind,
-    quality: target?.quality ?? 'full', frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000,
+    scopeData: null, quality: target?.quality ?? 'full', frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000,
       fullWidth: 16, fullHeight: 12, aspect: 4/3, window: null } }));
   await mount();
   const picker = () => host.querySelector<HTMLButtonElement>('.raw-wb-pick')!;
@@ -2555,7 +2559,7 @@ it('samples Point Color through History from one displayed After click and selec
   vi.stubGlobal('ResizeObserver', class { constructor(callback: () => void) { resize = callback; } observe() {} disconnect() {} });
   vi.mocked(rawApi.rawPreview).mockImplementation(async (_doc, sequence, _signal, kind = 'after', target) => ({
     blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence, kind,
-    quality: target?.quality ?? 'full', frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000,
+    scopeData: null, quality: target?.quality ?? 'full', frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000,
       fullWidth: 16, fullHeight: 12, aspect: 4 / 3, window: null } }));
   await mount();
   act(() => host.querySelector<HTMLButtonElement>('.raw-point-color-title')!.click());
@@ -2625,7 +2629,7 @@ it('samples Point Color through History from one displayed After click and selec
 it('does not optimistically add a Point Color entry or resend after a failed History save', async () => {
   vi.mocked(rawApi.rawPreview).mockImplementation(async (_doc, sequence, _signal, kind = 'after', target) => ({
     blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence, kind,
-    quality: target?.quality ?? 'full', frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000,
+    scopeData: null, quality: target?.quality ?? 'full', frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000,
       fullWidth: 16, fullHeight: 12, aspect: 4 / 3, window: null } }));
   await mount();
   act(() => host.querySelector<HTMLButtonElement>('.raw-point-color-title')!.click());
@@ -2656,7 +2660,7 @@ it('starts the Point Color Native interaction and forwards numeric slider drafts
   vi.mocked(rawApi.readRawSettings).mockImplementation(async doc => ({ ...rawSettings(doc), point_colors: [point, { ...point, hue: 120 }] }));
   vi.mocked(rawApi.rawPreview).mockImplementation(async (_doc, sequence, _signal, kind = 'after', target) => ({
     blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence, interactionSequence: sequence, kind,
-    quality: target?.quality ?? 'full', frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000,
+    scopeData: null, quality: target?.quality ?? 'full', frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000,
       fullWidth: 16, fullHeight: 12, aspect: 4 / 3, window: null } }));
   await mount();
   // The 50ms Native preview throttle is part of the interaction contract; control it deterministically.
@@ -2959,11 +2963,10 @@ it('keeps a pending Shadows mutation bound to Shadows after switching to Midtone
 it('exposes RAW-only categories, switches display contracts without mutation and resets selection after Asset departure',async()=>{
  const crop:rawApi.RawCrop={geometry:{rect:{x0:.2,y0:.2,x1:.8,y1:.8},angle:0},aspect:null,flip_h:false,flip_v:false};
  const ordinaryHistogram={r:new Uint32Array(256),g:new Uint32Array(256),b:new Uint32Array(256),y:new Uint32Array(256)};
- const cropHistogram={r:new Uint32Array(256),g:new Uint32Array(256),b:new Uint32Array(256),y:new Uint32Array(256)};
- ordinaryHistogram.r[44]=100;cropHistogram.r[170]=100;
+  ordinaryHistogram.r[44]=100;
  vi.mocked(rawApi.readRawSettings).mockImplementation(async doc=>({...rawSettings(doc),crop,orientation:'Normal'}));
  vi.mocked(rawApi.rawPreview).mockImplementation(async(doc,_serial,_signal,_kind,target)=>({blob:new Blob(['png']),width:16,height:12,epoch:1,sequence:1,
-  histogram:target?.mode==='crop-edit'?cropHistogram:ordinaryHistogram,
+   scopeData: target?.mode==='crop-edit' ? null : previewScopes(ordinaryHistogram, 44),
   frame:{geometryId:target?.mode==='crop-edit'?'e'.repeat(64):'a'.repeat(64),nativeWidth:4000,nativeHeight:3000,aspect:4/3,fullWidth:16,fullHeight:12,window:null},
   ...(target?.mode==='crop-edit'?{cropDisplay:{canonicalGeometry:{crop,orientation:'Normal'},settingsFingerprint:doc.settingsFingerprint!,bitmapSpace:'oriented-warped-unstraightened-flipped' as const}}:{})}));
  await mount();expect(host.querySelectorAll('.raw-edit-categories input')).toHaveLength(2);
@@ -2994,7 +2997,7 @@ it('exposes RAW-only categories, switches display contracts without mutation and
 it('commits keyboard Straighten before Undo and displays the restored Native angle',async()=>{
  const crop:rawApi.RawCrop={geometry:{rect:{x0:.2,y0:.2,x1:.8,y1:.8},angle:0},aspect:null,flip_h:false,flip_v:false};
  vi.mocked(rawApi.readRawSettings).mockImplementation(async doc=>({...rawSettings(doc),crop,orientation:'Normal'}));
- vi.mocked(rawApi.rawPreview).mockImplementation(async(doc,_serial,_signal,_kind,target)=>({blob:new Blob(['png']),width:16,height:12,epoch:1,sequence:1,
+ vi.mocked(rawApi.rawPreview).mockImplementation(async(doc,_serial,_signal,_kind,target)=>({blob:new Blob(['png']),width:16,height:12,epoch:1,sequence:1, scopeData: null,
   frame:{geometryId:'e'.repeat(64),nativeWidth:4000,nativeHeight:3000,aspect:4/3,fullWidth:16,fullHeight:12,window:null},
   ...(target?.mode==='crop-edit'?{cropDisplay:{canonicalGeometry:{crop:(doc as rawApi.RawSettings).crop!,orientation:'Normal'},settingsFingerprint:doc.settingsFingerprint!,bitmapSpace:'oriented-warped-unstraightened-flipped' as const}}:{})}));
  vi.mocked(rawApi.beginRawGeometry).mockImplementation(async(doc,id)=>({...doc,gestureId:id,sequence:-1}));

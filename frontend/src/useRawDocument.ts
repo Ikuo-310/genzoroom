@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createRawWorkspace, openRawDocument, rawCapability, rawPreview, cancelRawPreview, RawSuperseded, readRawDocument, readRawSettings,
   abortRawWorkspaceRequests, closeRawDocument, discardRawWorkspace, releaseRawWorkspace, resetRawEdits as resetRawEditsApi, rawWorkspaceEmpty, RawApiError, type RawDocument, type RawSettings, type RawValues, type RawHistoryControlId, type RawDisplayTarget,
   type RawPickTarget, type RawPickFrame, type RawHistoryResult, type RawHistoryStep, type RawHistoryOperation, type RawFrame, type RawGeometry, type RawCropDisplay, type RawGeometryOperation,
-  RAW_DEFAULT_COPY_SETTING_IDS, readRawCopySettings, validRawCopySettingIds, type RawCopySettingId } from './rawApi';
+  RAW_DEFAULT_COPY_SETTING_IDS, readRawCopySettings, validRawCopySettingIds, type RawCopySettingId, type RawPreviewScopes } from './rawApi';
 import { editClipboardInfo, copyLightcraftEditSettings, isLightcraftEditClipboard, readEditClipboard,
   lightcraftWbCompatibility, lightcraftWbPayloadMode, selectLightcraftEditClipboardItems } from './editClipboard';
 import { frontendLogger } from './frontendLogging';
@@ -22,7 +22,7 @@ import { createRawRegionDiagnosticsChannel, diagnosticVisibleRect, type RawRegio
 declare global { interface Window { genzoroomCrop?: { enter: () => Promise<void>; exit: () => Promise<void>; straighten: (angle: number) => Promise<void>; recover: () => Promise<void> }; } }
 
 type RawState = { cropSnapshot?: CropSnapshot; cropMode?: boolean; cropDisplay?: RawCropDisplay; imageToken?: string; assetId: string; status: 'loading' | 'ready' | 'unavailable' | 'error';
-  histogram?: import('./histogram').Histogram;
+  scopeData?: RawPreviewScopes;
   url?: string; width?: number; height?: number; document?: RawDocument; code?: string; settings?: RawSettings;
   requestSide?: number; frame?: RawGeometry; quality?: 'draft' | 'full'; displayError?: string; imageRevision?: number;
   desired?: Partial<RawValues>; pending?: boolean; editError?: string; dirty?: boolean;
@@ -109,7 +109,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
   const [regionOutline, setRegionOutline] = useState(false);
   const [state, setState] = useState<RawState | null>(null);
   const [before, setBefore] = useState<{ owner: string; key: string; status: 'loading' | 'ready' | 'error'; url?: string; width?: number; height?: number;
-    quality?: 'draft' | 'full'; frame?: RawGeometry; histogram?: import('./histogram').Histogram } | null>(null);
+    quality?: 'draft' | 'full'; frame?: RawGeometry; scopeData?: RawPreviewScopes } | null>(null);
   const requestBeforeRef = useRef<(retry?: boolean) => void>(() => {});
   const beforeSerial = useRef(0);
   const serial = useRef(0);
@@ -408,7 +408,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
         const baseline = owner.baseline;
         setState(previous => previous && previous.assetId === assetId ? { ...previous, url: baseline?.url,
           width: baseline?.width, height: baseline?.height, frame: baseline?.frame, quality: baseline?.quality,
-          histogram: baseline?.surface?.histogram ?? previous.histogram,
+          scopeData: baseline?.surface?.scopeData,
           imageRevision: baseline?.imageRevision, displayError: undefined } : previous);
       }
     };
@@ -457,7 +457,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
         // Recheck engine identity after decode, before publishing a native result.
         await readRawDocument(doc, controller.signal);
         if (!valid()) return;
-        const retainedHistogram = wholeSurfaces.current.after?.histogram;
+        const retainedScopeData = wholeSurfaces.current.after?.scopeData;
         revoke();
         if (curvePresentation.current.url) urls.release(curvePresentation.current.url);
         curvePresentation.current.url = undefined;
@@ -466,10 +466,10 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
         url = candidate;
         candidate = undefined;
         const isScopePreview = mode === 'whole' && pointColorRangeIndex === undefined && sharpenPreview === undefined;
-        const histogram = isScopePreview ? frame.histogram : retainedHistogram;
+        const scopeData = isScopePreview ? frame.scopeData ?? undefined : retainedScopeData;
         if (frame.frame) publishedFrame = { revision: doc.revision, quality: frame.quality ?? quality, frame: frame.frame };
         wholeSurfaces.current.after = mode === 'whole' && frame.frame ? { url, doc: { ...doc }, frame: frame.frame,
-          quality: frame.quality ?? quality, maxSide, histogram,
+          quality: frame.quality ?? quality, maxSide, scopeData,
           ...(pointColorRangeIndex === undefined ? {} : { pointColorRangeIndex }) } : undefined;
         const baseline = wholeSurfaces.current.before;
         if (baseline && frame.frame && baseline.doc.assetId === doc.assetId && baseline.doc.handle === doc.handle
@@ -487,7 +487,8 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
         cropSnapshotRef.current=snapshot ?? null;
         setState(previous => ({ ...previous, assetId, status: 'ready', cropSnapshot:snapshot, url, width: frame.width, height: frame.height,
           requestSide: maxSide, frame: frame.frame, cropDisplay: frame.cropDisplay, imageToken: doc.documentToken, cropMode,
-          histogram: isScopePreview ? frame.histogram : previous?.histogram, quality: frame.quality ?? quality, imageRevision: doc.revision, displayError: undefined }));
+          scopeData: isScopePreview ? frame.scopeData ?? undefined : previous?.assetId === assetId ? previous.scopeData : undefined,
+          quality: frame.quality ?? quality, imageRevision: doc.revision, displayError: undefined }));
         adopted = true;
         if (metrics) {
           if (quality === 'draft') {
@@ -756,11 +757,11 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
             if (frame.frame) {
               publishedFrame = { revision: doc.revision, quality: frame.quality ?? 'draft', frame: frame.frame };
               wholeSurfaces.current.after = { url: candidate, doc: { ...doc }, frame: frame.frame,
-                quality: frame.quality ?? 'draft', maxSide: target.maxSide, histogram: frame.histogram };
+                quality: frame.quality ?? 'draft', maxSide: target.maxSide, scopeData: frame.scopeData ?? undefined };
             }
             setState(previous => previous && previous.assetId === assetId ? { ...previous, url: candidate,
               width: frame.width, height: frame.height, frame: frame.frame, quality: frame.quality ?? 'draft',
-              histogram: frame.histogram, imageRevision: doc.revision, displayError: undefined } : previous);
+              scopeData: frame.scopeData ?? undefined, imageRevision: doc.revision, displayError: undefined } : previous);
             overlay.refresh();
           }).catch(cause => {
             if (owner.active && sequence >= owner.displayedSequence) {
@@ -804,12 +805,13 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
               publishedFrame = { revision: doc.revision, quality: frame.quality ?? 'draft', frame: frame.frame };
               wholeSurfaces.current.after = { url: candidate, doc: { ...doc }, frame: frame.frame,
                 quality: frame.quality ?? 'draft', maxSide: target.maxSide,
-                histogram: target.pointColorRangeIndex === undefined ? frame.histogram : wholeSurfaces.current.after?.histogram,
+                scopeData: target.pointColorRangeIndex === undefined ? frame.scopeData ?? undefined
+                  : wholeSurfaces.current.after?.scopeData,
                 ...(target.pointColorRangeIndex === undefined ? {} : { pointColorRangeIndex: target.pointColorRangeIndex }) };
             }
             setState(previous => previous && previous.assetId === assetId ? { ...previous, url: candidate,
               width: frame.width, height: frame.height, frame: frame.frame, quality: frame.quality ?? 'draft',
-              histogram: target.pointColorRangeIndex === undefined ? frame.histogram : previous.histogram,
+              scopeData: target.pointColorRangeIndex === undefined ? frame.scopeData ?? undefined : previous.scopeData,
               imageRevision: doc.revision, displayError: undefined } : previous);
             overlay.refresh();
           }).catch(cause => {
@@ -833,11 +835,11 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
             if (frame.frame) {
               publishedFrame = { revision: doc.revision, quality: frame.quality ?? 'draft', frame: frame.frame };
               wholeSurfaces.current.after = { url: candidate, doc: { ...doc }, frame: frame.frame,
-                quality: frame.quality ?? 'draft', maxSide: target.maxSide, histogram: frame.histogram };
+                quality: frame.quality ?? 'draft', maxSide: target.maxSide, scopeData: frame.scopeData ?? undefined };
             }
             setState(previous => previous && previous.assetId === assetId ? { ...previous, url: candidate,
               width: frame.width, height: frame.height, frame: frame.frame, quality: frame.quality ?? 'draft',
-              histogram: frame.histogram, imageRevision: doc.revision, displayError: undefined } : previous);
+              scopeData: frame.scopeData ?? undefined, imageRevision: doc.revision, displayError: undefined } : previous);
             overlay.refresh();
           }).catch(cause => {
             if (owner.active && sequence > owner.displayedSequence) {
@@ -1037,7 +1039,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
         await owned(async () => {
           if (!current()) throw new RawApiError('raw_document_closed');
           revoke();
-          setState(previous => ({ ...previous!, status: 'loading', url: undefined }));
+          setState(previous => ({ ...previous!, status: 'loading', url: undefined, scopeData: undefined }));
           await release();
           if (!current()) throw new RawApiError('raw_document_closed');
           stage = 'open';
@@ -1066,7 +1068,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
         if (current()) {
           regenerationError = cause instanceof RawApiError ? cause.code : 'raw_connection_failed';
           log(regenerationError, 'session.regenerationFailed');
-          if (stage !== 'save') setState(previous => ({ ...previous!, status: 'error', url: undefined }));
+          if (stage !== 'save') setState(previous => ({ ...previous!, status: 'error', url: undefined, scopeData: undefined }));
         }
         throw cause;
       }).finally(() => {
@@ -1088,7 +1090,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
       saver?.pause();
       invalidateDisplay();
       setState(previous => ({ ...previous, assetId, status: 'loading', url: undefined,
-        resetting: true, resetError: undefined }));
+        scopeData: undefined, resetting: true, resetError: undefined }));
       resetOperation = owned(async () => {
         if (!current()) throw new RawApiError('raw_document_closed');
         await resetRawEditsApi(assetId, editor?.confirmed);
@@ -1117,7 +1119,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
         const code = resetStage === 'reopen' ? 'raw_edit_reset_reopen_failed'
           : cause instanceof RawApiError ? cause.code : 'raw_edit_reset_session_failed';
         if (current()) setState(previous => previous ? ({ ...previous, assetId, status: 'error', url: undefined,
-          resetting: false, resetError: code }) : ({ assetId, status: 'error', resetError: code }));
+          scopeData: undefined, resetting: false, resetError: code }) : ({ assetId, status: 'error', resetError: code }));
         throw new RawApiError(code, cause instanceof RawApiError ? cause.status : undefined);
       }).finally(() => {
         if (current()) setState(previous => previous ? ({ ...previous, resetting: false })
@@ -1554,12 +1556,12 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
           if (!currentIntent()) return;
           url = candidate; candidate = undefined;
           wholeSurfaces.current.before = frame.frame ? { url, doc: { ...transmitted!.doc }, frame: frame.frame,
-            quality: frame.quality ?? afterQuality, maxSide: afterSide, histogram: frame.histogram } : undefined;
+            quality: frame.quality ?? afterQuality, maxSide: afterSide, scopeData: frame.scopeData ?? undefined } : undefined;
           overlayRef.current?.refresh();
           publishDiagnosticRef.current();
           evaluateAutoRef.current();
           setBefore({ owner: beforeOwner, key: beforeKey, status: 'ready', url, width: frame.width, height: frame.height,
-            frame: frame.frame, quality: frame.quality ?? afterQuality, histogram: frame.histogram });
+            frame: frame.frame, quality: frame.quality ?? afterQuality, scopeData: frame.scopeData ?? undefined });
         } catch (cause) {
           if (!currentIntent()) return;
           if (cause instanceof RawSuperseded) {
@@ -1919,7 +1921,7 @@ export function useRawDocument(assetId: string | null, beforeRequested = false) 
     && !saverRef.current?.saving && !saverRef.current?.moving && !saverRef.current?.error
     && !saverRef.current?.operationError && !saverRef.current?.historyError;
   return visible && { ...visible,
-    scopeHistogram: beforeRequested ? beforeMatches && before?.status === 'ready' ? before.histogram : undefined : visible.histogram,
+    scopeData: beforeRequested ? beforeMatches && before?.status === 'ready' ? before.scopeData : undefined : visible.scopeData,
     pointColorRangeIndex: pointColorRange?.assetId === assetId ? pointColorRange.index : null,
     copySettings, pasteSettings,
     clipboardSettingIds: clipboardInfo?.engine === 'lightcraft' ? clipboardInfo.selectedIds : [],

@@ -193,8 +193,10 @@ export function AnshitsuPage() {
     initialGpu?.assetId === assetId && initialGpu.usable);
   const rawDocument = useRawDocument(usesLightcraft && activeDetail ? assetId : null, viewerShowsBefore);
   const scopeRegionDisplay = usesLightcraft ? selectRawRegionDisplay(rawDocument?.regionDisplay,
-    viewerShowsBefore ? rawDocument?.beforeFrame?.geometryId ?? rawDocument?.frame?.geometryId : rawDocument?.frame?.geometryId,
-    viewerShowsBefore) : undefined;
+    rawDocument?.frame?.geometryId, viewerShowsBefore) : undefined;
+  const rawScopeData = scopeRegionDisplay
+    ? (viewerShowsBefore ? scopeRegionDisplay.wholeBefore?.scopeData : scopeRegionDisplay.wholeAfter.scopeData)
+    : rawDocument?.scopeData;
   // Back/Forward can change the route without activateAsset, so unlock only after the target settles.
   useEffect(() => {
     if (observedRouteAssetRef.current !== assetId) {
@@ -1137,8 +1139,7 @@ export function AnshitsuPage() {
             <option value="histogram">{t('workspace.histogram')}</option>
           </select>}>
           <ScopePanel histogram={usesLightcraft
-            ? (viewerShowsBefore ? scopeRegionDisplay?.wholeBefore?.histogram : scopeRegionDisplay?.wholeAfter.histogram)
-              ?? rawDocument?.scopeHistogram ?? null
+            ? rawScopeData?.histogram ?? null
             : activeHistograms?.[viewerShowsBefore ? 'before' : 'after'] ?? null}
             keyboardBlocked={(!editable && !usesLightcraft) || workspaceKeyboardBlocked} />
         </WorkspaceSection>

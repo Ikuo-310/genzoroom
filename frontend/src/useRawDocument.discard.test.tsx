@@ -20,7 +20,7 @@ const commitHistory = vi.fn(async (request: api.RawHistoryRequest): Promise<api.
 let root: Root, host: HTMLDivElement, current: ReturnType<typeof useRawDocument>;
 const color = { lum: .5, chroma: .1, hue: 20, hue_shift: 0, sat_shift: 0, lum_shift: 0, variance: 0,
   range: 50, hue_range: 50, sat_range: 50, lum_range: 50 };
-const frame: api.RawFrame = { blob: new Blob(['preview']), width: 16, height: 12, epoch: 1, sequence: 1,
+const frame: api.RawFrame = { blob: new Blob(['preview']), width: 16, height: 12, epoch: 1, sequence: 1, scopeData: null,
   interactionId: 'd'.repeat(32), interactionSequence: 1,
   frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4 / 3,
     fullWidth: 16, fullHeight: 12, window: null } };

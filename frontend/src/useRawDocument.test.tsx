@@ -49,6 +49,10 @@ function deferred<T>() {
   const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
   return { promise, resolve, reject };
 }
+function previewScopes(histogram: Omit<api.RawPreviewScopes['histogram'], 'samples'>, marker: number): api.RawPreviewScopes {
+  const waveform = new Uint16Array(24576); waveform[marker] = marker;
+  return { histogram: { ...histogram, samples: marker }, waveform };
+}
 beforeEach(() => {
   vi.mocked(api.readRawHistory).mockReset().mockImplementation(async doc => rawHistoryData(doc));
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -63,7 +67,7 @@ beforeEach(() => {
   vi.mocked(api.createRawWorkspace).mockResolvedValue('workspace');
   vi.mocked(api.openRawDocument).mockImplementation(async (workspaceId, assetId) => ({
     workspaceId, assetId, handle: assetId, generation: 1, documentToken: assetId, revision: 1, sourceWbMode: 'absolute', sourceWidth: 4000, sourceHeight: 3000 }));
-  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1 });
+  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1 , scopeData: null});
   vi.mocked(api.beginRawCurveInteraction).mockResolvedValue('a'.repeat(32));
   vi.mocked(api.beginRawPointColorInteraction).mockResolvedValue('d'.repeat(32));
   vi.mocked(api.updateRawPointColorInteraction).mockImplementation(async (_doc, _serial, _signal, _target, operation) => operation.sequence);
@@ -97,13 +101,13 @@ it('connects Region only explicitly and clears document-owned candidates on phot
   vi.mocked(api.openRawDocument).mockImplementation(async (workspaceId, assetId) => ({ workspaceId, assetId,
     handle: '2'.repeat(32), generation: 1, documentToken: 'c'.repeat(32), revision: 1 }));
   vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1,
-    histogram,
+    scopeData: { histogram: { ...histogram, samples: 0 }, waveform: new Uint16Array(24576) },
     frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4/3,
       fullWidth: 16, fullHeight: 12, window: null } });
   vi.mocked(api.rawRegion).mockImplementation(async (_doc, target) => ({ operation: 'render',
     metadata: regionResponse(target as ReturnType<typeof regionRequest>), blob: new Blob(['region']) }));
   await render(asset); await flush();
-  expect(current!.scopeHistogram?.r[73]).toBe(5);
+  expect(current!.scopeData?.histogram?.r[73]).toBe(5);
   expect(api.rawRegionOwner).not.toHaveBeenCalled(); expect(api.rawRegion).not.toHaveBeenCalled();
   await act(async () => { expect(await current!.connectRegion()).toBe(true); });
   const delivery = current!.regionDelivery!;
@@ -126,7 +130,7 @@ it('rejects a delayed Region response from the first A after A to B to A', async
   let openCount = 0;
   vi.mocked(api.openRawDocument).mockImplementation(async (workspaceId, assetId) => ({ workspaceId, assetId,
     handle: `handle-${++openCount}`, generation: 1, documentToken: String(openCount).padStart(32, '0'), revision: 1 }));
-  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['whole']), width: 16, height: 12, epoch: 1, sequence: 1,
+  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['whole']), width: 16, height: 12, epoch: 1, sequence: 1, scopeData: null,
     frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4/3,
       fullWidth: 16, fullHeight: 12, window: null } });
   vi.mocked(api.rawRegion).mockReturnValueOnce(pending.promise);
@@ -158,7 +162,7 @@ it('turns targeted mode off on hover Escape and cancels one active interaction w
   const asset = regionRequest().identity.assetId;
   vi.mocked(api.readRawDocument).mockImplementation(async doc => ({ ...doc, sourceWidth: 16, sourceHeight: 12 }));
   vi.mocked(api.readRawSettings).mockImplementation(async doc => ({ ...rawSettings(doc), sourceWidth: 16, sourceHeight: 12 }));
-  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1,
+  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1, scopeData: null,
     frame: { geometryId: 'a'.repeat(64), nativeWidth: 16, nativeHeight: 12, aspect: 4/3,
       fullWidth: 16, fullHeight: 12, window: null } });
   let resize = () => {};
@@ -212,7 +216,7 @@ it.each(['pagehide', 'departure', 'photoSwitch', 'galleryReturn', 'mutation', 'b
   vi.stubGlobal('Image', class { src = ''; get naturalWidth() { return this.src === 'blob:raw-1' ? 16 : 8; }
     get naturalHeight() { return this.src === 'blob:raw-1' ? 12 : 8; }
     decode() { return Promise.resolve(); } removeAttribute() {} });
-  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1,
+  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1, scopeData: null,
     frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, fullWidth: 16, fullHeight: 12, aspect: 4/3, window: null } });
   vi.mocked(api.rawRegion).mockImplementation(async (_doc, target) => ({ operation: 'render',
     metadata: regionResponse(target as ReturnType<typeof regionRequest>), blob: new Blob(['region']) }));
@@ -329,7 +333,7 @@ it.each(['currentBefore', 'oldBeforeReceipt', 'staleAfter', 'beforeKeyChange', '
   vi.stubGlobal('Image', class { src = ''; get naturalWidth() { return this.src.includes('region') ? 8 : 16; }
     get naturalHeight() { return this.src.includes('region') ? 8 : 12; } decode() { return Promise.resolve(); } removeAttribute() {} });
   vi.mocked(api.rawPreview).mockImplementation(async (doc, _serial, _signal, kind = 'after', target) => ({
-    blob: new Blob(['base'], { type: 'image/base' }), width: 16, height: 12, epoch: 1, sequence: 1, kind,
+    blob: new Blob(['base'], { type: 'image/base' }), width: 16, height: 12, epoch: 1, sequence: 1, scopeData: null, kind,
     quality: target!.quality, key: kind === 'before' ? doc.beforeKey! : undefined,
     frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, fullWidth: 16, fullHeight: 12, aspect: 4/3, window: null } }));
   vi.mocked(api.rawRegion).mockImplementation(async (_doc, target) => ({ operation: 'render',
@@ -398,7 +402,7 @@ it.each(['currentBefore', 'oldBeforeReceipt', 'staleAfter', 'beforeKeyChange', '
     kind: 'before', geometryId: 'a'.repeat(64), maxSide: displayed.maxSide, quality: displayed.quality, x: .4, y: .6 } });
 });
 it('gates Point Color picking at capacity and Color OFF and recomputes availability for the next Document', async () => {
-  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1,
+  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1, scopeData: null,
     frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, fullWidth: 16, fullHeight: 12,
       aspect: 4 / 3, window: null } });
   const sample = { lum: .5, chroma: .1, hue: 12, hue_shift: 0, sat_shift: 0, lum_shift: 0, variance: 0,
@@ -639,7 +643,7 @@ it('RAW Viewer smoke representative lifecycle', async () => {
 function enableBefore() {
   vi.mocked(api.readRawSettings).mockImplementation(async doc => ({ ...rawSettings(doc), beforeKey: 'b'.repeat(64) }));
   vi.mocked(api.rawPreview).mockImplementation(async (doc, _serial, _signal, kind = 'after') => ({
-    blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1, kind,
+    blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1, scopeData: null, kind,
     ...(kind === 'before' ? { key: doc.beforeKey! } : {}) }));
 }
 
@@ -653,7 +657,7 @@ function enableAutomaticNative() {
   const blob = (w: number, h: number) => new Blob(['bitmap'], { type: `application/x-size-${w}x${h}` });
   vi.mocked(api.rawPreview).mockImplementation(async (doc, _serial, _signal, kind = 'after', target) => {
     const width = target?.maxSide ?? 1024, height = width * 3/4;
-    return { blob: blob(width, height), width, height, epoch: 1, sequence: 1, kind, quality: target?.quality ?? 'full',
+    return { blob: blob(width, height), width, height, epoch: 1, sequence: 1, scopeData: null, kind, quality: target?.quality ?? 'full',
       key: kind === 'before' ? doc.beforeKey! : undefined,
       frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, fullWidth: width, fullHeight: height, aspect: 4/3, window: null } };
   });
@@ -742,7 +746,7 @@ describe('RAW native Before cache', () => {
       decode() { return Promise.resolve(); } removeAttribute() {} });
     vi.mocked(api.rawPreview).mockImplementation(async (doc, _serial, _signal, kind = 'after', target) => {
       width = target!.maxSide; height = width * 3 / 4;
-      return { blob: new Blob(['png']), width, height, epoch: 1, sequence: 1, kind, quality: target!.quality,
+      return { blob: new Blob(['png']), width, height, epoch: 1, sequence: 1, scopeData: null, kind, quality: target!.quality,
         ...(kind === 'before' ? { key: doc.beforeKey! } : {}), frame: { geometryId: 'a'.repeat(64), nativeWidth: 3990,
           nativeHeight: 3000, fullWidth: width, fullHeight: height, aspect: 4 / 3, window: null } };
     });
@@ -776,7 +780,7 @@ describe('RAW native Before cache', () => {
     act(() => current!.viewChanged(view)); await act(async () => { await vi.advanceTimersByTimeAsync(200); });
     act(() => current!.viewChanged({ ...view, dpr: 2 })); await act(async () => { await vi.advanceTimersByTimeAsync(200); });
     const decoded = createURL.mock.calls.length;
-    await act(async () => gate.resolve({ blob: new Blob(['stale']), width: 16, height: 12, epoch: 1, sequence: 2 })); await flush();
+    await act(async () => gate.resolve({ blob: new Blob(['stale']), width: 16, height: 12, epoch: 1, sequence: 2 , scopeData: null})); await flush();
     expect(createURL).toHaveBeenCalledTimes(decoded + 1); // Only the latest target is decoded.
     expect(current?.requestSide).toBe(2048);
   });
@@ -791,7 +795,7 @@ describe('RAW native Before cache', () => {
     });
     vi.mocked(api.rawPreview).mockImplementation(async (_doc, _serial, _signal, _kind, target) => {
       await new Promise(resolve => setTimeout(resolve, renderMs));
-      return { blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1, quality: target?.quality };
+      return { blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1, scopeData: null, quality: target?.quality };
     });
     const adopted: number[] = [];
     for (let i = 0; i < 60; i++) {
@@ -815,7 +819,7 @@ describe('RAW native Before cache', () => {
   it('displays a Full fallback for an acknowledged edit during a gesture', async () => {
     vi.useFakeTimers(); await render('a'); await flush();
     vi.mocked(api.rawPreview).mockImplementation(async () => ({ blob: new Blob(['full']), width: 16, height: 12,
-      epoch: 1, sequence: 2, quality: 'full', frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000,
+      epoch: 1, sequence: 2, scopeData: null, quality: 'full', frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000,
         nativeHeight: 3000, aspect: 4 / 3, fullWidth: 16, fullHeight: 12, window: null } }));
     act(() => { current!.beginControls('light.exposure'); current!.changeControls({ 'light.exposure': 1 }); });
     await act(async () => { await vi.advanceTimersByTimeAsync(250); }); await flush();
@@ -832,7 +836,7 @@ describe('RAW native Before cache', () => {
     const previous = current?.url;
     act(() => current!.viewChanged()); await flush();
     expect(api.cancelRawPreview).toHaveBeenCalledWith(expect.objectContaining({ revision: 2 }), 'after', 2);
-    await act(async () => gate.resolve({ blob: new Blob(['old view']), width: 16, height: 12, epoch: 1, sequence: 2 })); await flush();
+    await act(async () => gate.resolve({ blob: new Blob(['old view']), width: 16, height: 12, epoch: 1, sequence: 2 , scopeData: null})); await flush();
     expect(createURL).toHaveBeenCalledTimes(2); expect(current?.url).not.toBe(previous);
     expect(vi.mocked(api.rawPreview).mock.calls.at(-1)?.[4]?.viewGeneration).toBe(1);
     act(() => current!.flushControls()); await flush(); expect(current?.quality).toBe('full');
@@ -889,7 +893,7 @@ describe('RAW native Before cache', () => {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 170)); }); await flush();
     expect(api.rawPreview).toHaveBeenCalledOnce();
     expect(api.cancelRawPreview).toHaveBeenCalledWith(expect.objectContaining({ assetId: 'a' }), 'after', 1);
-    await act(async () => gate.resolve({ blob: new Blob(['stale']), width: 16, height: 12, epoch: 1, sequence: 1 })); await flush();
+    await act(async () => gate.resolve({ blob: new Blob(['stale']), width: 16, height: 12, epoch: 1, sequence: 1 , scopeData: null})); await flush();
     expect(createURL).toHaveBeenCalledOnce();
     expect(vi.mocked(api.rawPreview).mock.calls.at(-1)?.[4]?.quality).toBe('draft');
     act(() => current!.flushControls()); await flush();
@@ -929,7 +933,7 @@ describe('RAW native Before cache', () => {
 
   it('fails RAW departure while a rejected curve update is still awaiting Native cancel', async () => {
     vi.mocked(api.readRawSettings).mockImplementation(async doc => ({ ...rawSettings(doc), sourceWidth: 16, sourceHeight: 12 }));
-    vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1,
+    vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1, scopeData: null,
       frame: { geometryId: 'a'.repeat(64), nativeWidth: 16, nativeHeight: 12, aspect: 4/3,
         fullWidth: 16, fullHeight: 12, window: null } });
     vi.mocked(api.updateRawTargetedCurve).mockRejectedValueOnce(new api.RawApiError('raw_session_edit_limit'));
@@ -994,9 +998,9 @@ describe('RAW native Before cache', () => {
     const draftHistogram = { r: new Uint32Array(256), g: new Uint32Array(256), b: new Uint32Array(256), y: new Uint32Array(256) };
     initialHistogram.r[12] = 3; draftHistogram.r[87] = 9;
     vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['base']), width: 16, height: 12, epoch: 1, sequence: 1,
-      histogram: initialHistogram });
+      scopeData: previewScopes(initialHistogram, 12) });
     await render('a'); await flush();
-    expect(current?.scopeHistogram?.r[12]).toBe(3);
+    expect(current?.scopeData?.histogram?.r[12]).toBe(3);
     const first = deferred<api.RawFrame>();
     const before = vi.mocked(api.rawPreview).mock.calls.length;
     vi.mocked(api.rawPreview).mockReturnValueOnce(first.promise);
@@ -1008,11 +1012,31 @@ describe('RAW native Before cache', () => {
     act(() => current!.updateCurveInteraction([{ x: 0, y: 0 }, { x: .6, y: .8 }, { x: 1, y: 1 }]));
     const previousUrl = current?.url;
     await act(async () => { first.resolve({ blob: new Blob(['draft-a']), width: 16, height: 12, epoch: 1, sequence: 1,
-      quality: 'draft', histogram: draftHistogram }); await flush(); });
+      quality: 'draft', scopeData: previewScopes(draftHistogram, 87) }); await flush(); });
     expect(current?.url).not.toBe(previousUrl);
-    expect(current?.scopeHistogram?.r[87]).toBe(9);
+    expect(current?.scopeData?.histogram?.r[87]).toBe(9);
+    expect(current?.scopeData?.waveform[87]).toBe(87);
     act(() => current!.cancelCurveInteraction()); await flush();
-    expect(current?.scopeHistogram?.r[12]).toBe(3);
+    expect(current?.scopeData?.histogram?.r[12]).toBe(3);
+    expect(current?.scopeData?.waveform[12]).toBe(12);
+  });
+  it('clears an interaction Scope when the restored baseline has none', async () => {
+    const draftHistogram = { r: new Uint32Array(256), g: new Uint32Array(256), b: new Uint32Array(256), y: new Uint32Array(256) };
+    draftHistogram.r[77] = 7;
+    vi.mocked(api.rawPreview).mockImplementation(async (_doc, sequence, _signal, kind = 'after', target, interaction) => ({
+      blob: new Blob(['preview']), width: 16, height: 12, epoch: 1, sequence, kind,
+      quality: target?.quality ?? (interaction ? 'draft' : 'full'),
+      scopeData: interaction ? previewScopes(draftHistogram, 77) : null,
+    }));
+    await render('empty-scope-baseline'); await flush();
+    expect(current?.scopeData).toBeUndefined();
+    act(() => current!.beginCurveInteraction('master')); await flush();
+    act(() => current!.updateCurveInteraction([{ x: 0, y: 0 }, { x: .5, y: .7 }, { x: 1, y: 1 }]));
+    await new Promise(resolve => setTimeout(resolve, 60)); await flush();
+    expect(current?.scopeData?.histogram.r[77]).toBe(7);
+    expect(current?.scopeData?.waveform[77]).toBe(77);
+    act(() => current!.cancelCurveInteraction()); await flush();
+    expect(current?.scopeData).toBeUndefined();
   });
   it('keeps a newer curve Draft when an older decoded image finishes later', async () => {
     await render('a'); await flush();
@@ -1024,7 +1048,7 @@ describe('RAW native Before cache', () => {
     act(() => current!.updateCurveInteraction([{ x: 0, y: 0 }, { x: .4, y: .6 }, { x: 1, y: 1 }]));
     await new Promise(resolve => setTimeout(resolve, 60)); await flush();
     act(() => current!.updateCurveInteraction([{ x: 0, y: 0 }, { x: .6, y: .8 }, { x: 1, y: 1 }]));
-    await act(async () => { first.resolve({ blob: new Blob(['draft-a']), width: 16, height: 12, epoch: 1, sequence: 1, quality: 'draft' }); await flush(); });
+    await act(async () => { first.resolve({ blob: new Blob(['draft-a']), width: 16, height: 12, epoch: 1, sequence: 1, scopeData: null, quality: 'draft' }); await flush(); });
     await new Promise(resolve => setTimeout(resolve, 60)); await flush();
     expect(api.rawPreview).toHaveBeenCalledTimes(3);
     const beforeNewDecode = current?.url;
@@ -1088,6 +1112,31 @@ describe('RAW native Before cache', () => {
     await render('b', true); await flush();
     expect(revokeURL).toHaveBeenCalledWith(before);
     expect(vi.mocked(api.rawPreview).mock.calls.filter(call => call[3] === 'before')).toHaveLength(2);
+  });
+  it('selects Before Scope only when its matching Preview is ready, then restores After Scope', async () => {
+    const afterHistogram = { r: new Uint32Array(256), g: new Uint32Array(256), b: new Uint32Array(256), y: new Uint32Array(256) };
+    const beforeHistogram = { r: new Uint32Array(256), g: new Uint32Array(256), b: new Uint32Array(256), y: new Uint32Array(256) };
+    afterHistogram.r[30] = 3; beforeHistogram.r[90] = 9;
+    const pendingBefore = deferred<api.RawFrame>();
+    vi.mocked(api.readRawSettings).mockImplementation(async doc => ({ ...rawSettings(doc), beforeKey: 'b'.repeat(64) }));
+    vi.mocked(api.rawPreview).mockImplementation(async (doc, _serial, _signal, kind = 'after') => kind === 'before'
+      ? pendingBefore.promise
+      : { blob: new Blob(['after']), width: 16, height: 12, epoch: 1, sequence: 1, scopeData: previewScopes(afterHistogram, 30),
+        frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4 / 3, fullWidth: 16, fullHeight: 12, window: null } });
+    await render('scope-sync'); await flush();
+    expect(current?.scopeData?.histogram.r[30]).toBe(3);
+    expect(current?.scopeData?.waveform[30]).toBe(30);
+    await render('scope-sync', true); await flush();
+    expect(current?.beforeStatus).toBe('loading');
+    expect(current?.scopeData).toBeUndefined();
+    await act(async () => { pendingBefore.resolve({ blob: new Blob(['before']), width: 16, height: 12, epoch: 1, sequence: 2,
+      kind: 'before', key: 'b'.repeat(64), scopeData: previewScopes(beforeHistogram, 90),
+      frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4 / 3, fullWidth: 16, fullHeight: 12, window: null } }); await flush(); });
+    expect(current?.scopeData?.histogram.r[90]).toBe(9);
+    expect(current?.scopeData?.waveform[90]).toBe(90);
+    await render('scope-sync', false); await flush();
+    expect(current?.scopeData?.histogram.r[30]).toBe(3);
+    expect(current?.scopeData?.waveform[30]).toBe(30);
   });
 
   it('keeps the Workspace across Asset effects and releases it on hook unmount', async () => {
@@ -1209,7 +1258,7 @@ describe('RAW native Before cache', () => {
     act(() => { current!.changeControls({ 'light.exposure': 1 }); current!.flushControls(); }); await flush();
     expect(current?.settings?.values['light.exposure']).toBe(1); expect(current?.dirty).toBe(false);
     vi.mocked(api.rawPreview).mockResolvedValueOnce({ blob: new Blob(), width: 17, height: 12,
-      epoch: 1, sequence: 1, kind: 'before', key: 'b'.repeat(64) });
+      epoch: 1, sequence: 1, scopeData: null, kind: 'before', key: 'b'.repeat(64) });
     act(() => current?.retryBefore()); await flush();
     expect(current?.beforeStatus).toBe('error'); expect(current?.beforeUrl).toBeUndefined();
   });
@@ -1265,7 +1314,7 @@ describe('RAW native Before cache', () => {
     const urlCount = createURL.mock.calls.length;
     expect(newBeforeUrl).toBeDefined();
     await act(async () => pendingBefore.resolve({ blob: new Blob(['old-before']), width: 16, height: 12,
-      epoch: 1, sequence: 99, kind: 'before', key: firstA.beforeKey ?? undefined }));
+      epoch: 1, sequence: 99, scopeData: null, kind: 'before', key: firstA.beforeKey ?? undefined }));
     await flush();
     expect(current?.beforeUrl).toBe(newBeforeUrl);
     expect(createURL.mock.calls).toHaveLength(urlCount);
@@ -1274,7 +1323,7 @@ describe('RAW native Before cache', () => {
 describe('RAW document lifetime', () => {
   const pointColor = { lum: .5, chroma: .1, hue: 20, hue_shift: 0, sat_shift: 0, lum_shift: 0, variance: 0,
     range: 50, hue_range: 50, sat_range: 50, lum_range: 50 };
-  const pointFrame = { blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1,
+  const pointFrame = { blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1, scopeData: null,
     frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4/3,
       fullWidth: 16, fullHeight: 12, window: null } };
   async function beginPointColor() {
@@ -1346,33 +1395,37 @@ describe('RAW document lifetime', () => {
     const draftHistogram = { r: new Uint32Array(256), g: new Uint32Array(256), b: new Uint32Array(256), y: new Uint32Array(256) };
     draftHistogram.r[134] = 17;
     await beginPointColor();
-    vi.mocked(api.rawPreview).mockResolvedValueOnce({ ...pointFrame, quality: 'draft', interactionSequence: 1, histogram: draftHistogram });
+    vi.mocked(api.rawPreview).mockResolvedValueOnce({ ...pointFrame, quality: 'draft', interactionSequence: 1,
+      scopeData: previewScopes(draftHistogram, 134) });
     act(() => current!.updatePointColorInteraction(38));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 65)); }); await flush();
     expect(vi.mocked(api.rawPreview).mock.calls.at(-1)?.[4]).not.toHaveProperty('pointColorRangeIndex');
-    expect(current!.scopeHistogram?.r[134]).toBe(17);
+    expect(current!.scopeData?.histogram?.r[134]).toBe(17);
+    expect(current!.scopeData?.waveform[134]).toBe(134);
     await act(async () => { current!.cancelPointColorInteraction(); }); await flush();
   });
 
   it('keeps the last ordinary Histogram during an adopted Point Color range Draft', async () => {
     const ordinaryHistogram = { r: new Uint32Array(256), g: new Uint32Array(256), b: new Uint32Array(256), y: new Uint32Array(256) };
-    const rangeHistogram = { r: new Uint32Array(256), g: new Uint32Array(256), b: new Uint32Array(256), y: new Uint32Array(256) };
-    ordinaryHistogram.r[18] = 4; rangeHistogram.r[201] = 14;
+    ordinaryHistogram.r[18] = 4;
     vi.mocked(api.readRawSettings).mockImplementation(async doc => ({ ...rawSettings(doc), point_colors: [pointColor] }));
     vi.mocked(api.rawPreview).mockImplementation(async (_doc, sequence, _signal, kind = 'after', target, _curve, _targeted, _mixer, interaction) => ({
       ...pointFrame, sequence, kind, quality: target?.quality ?? 'full', interactionSequence: interaction?.sequence,
-      histogram: target?.pointColorRangeIndex === undefined ? ordinaryHistogram : rangeHistogram,
+      scopeData: target?.pointColorRangeIndex === undefined ? previewScopes(ordinaryHistogram, 18) : null,
     }));
     await render('a'); await flush();
-    expect(current?.scopeHistogram?.r[18]).toBe(4);
+    expect(current?.scopeData?.histogram?.r[18]).toBe(4);
+    expect(current?.scopeData?.waveform[18]).toBe(18);
     act(() => current!.setPointColorRangeIndex(0)); await flush();
     expect(vi.mocked(api.rawPreview).mock.calls.at(-1)?.[4]?.pointColorRangeIndex).toBe(0);
-    expect(current?.scopeHistogram?.r[18]).toBe(4);
+    expect(current?.scopeData?.histogram?.r[18]).toBe(4);
+    expect(current?.scopeData?.waveform[18]).toBe(18);
     act(() => { expect(current!.beginPointColorInteraction('pointColor.0.hueShift', 0)).toBe(true); }); await flush();
     act(() => current!.updatePointColorInteraction(8));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 65)); }); await flush();
     expect(vi.mocked(api.rawPreview).mock.calls.at(-1)?.[4]?.pointColorRangeIndex).toBe(0);
-    expect(current?.scopeHistogram?.r[18]).toBe(4);
+    expect(current?.scopeData?.histogram?.r[18]).toBe(4);
+    expect(current?.scopeData?.waveform[18]).toBe(18);
     await act(async () => { current!.cancelPointColorInteraction(); }); await flush();
   });
 
@@ -1514,7 +1567,7 @@ describe('RAW document lifetime', () => {
 
   it('cancels an open Point Color draft once during repeated save preparation before switching Documents', async () => {
     vi.mocked(api.readRawSettings).mockImplementation(async doc => ({ ...rawSettings(doc), point_colors: [pointColor] }));
-    vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1,
+    vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1, scopeData: null,
       frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4/3,
         fullWidth: 16, fullHeight: 12, window: null } });
     await render('a'); await flush();
@@ -1542,7 +1595,7 @@ describe('RAW document lifetime', () => {
 
   it('waits for Point Color Native cancel ACK before releasing a workspace on unmount', async () => {
     vi.mocked(api.readRawSettings).mockImplementation(async doc => ({ ...rawSettings(doc), point_colors: [pointColor] }));
-    vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1,
+    vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1, scopeData: null,
       frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4/3,
         fullWidth: 16, fullHeight: 12, window: null } });
     const cancel = deferred<void>();
@@ -1566,7 +1619,7 @@ describe('RAW document lifetime', () => {
 
   it('waits for an in-flight Point Color History finish before allowing Document departure', async () => {
     vi.mocked(api.readRawSettings).mockImplementation(async doc => ({ ...rawSettings(doc), point_colors: [pointColor] }));
-    vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1,
+    vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1, scopeData: null,
       quality: 'draft', interactionId: 'd'.repeat(32), interactionSequence: 1,
       frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4/3,
         fullWidth: 16, fullHeight: 12, window: null } });
@@ -1757,7 +1810,7 @@ describe('RAW document lifetime', () => {
     act(() => { current!.changeControls({ 'light.exposure': 1 }); });
     await act(async () => { await vi.advanceTimersByTimeAsync(150); }); await flush();
     act(() => { current!.changeControls({ 'light.exposure': 2 }); current!.flushControls(); });
-    await act(async () => pending.resolve({ blob: new Blob(['old']), width: 16, height: 12, epoch: 1, sequence: 2 })); await flush();
+    await act(async () => pending.resolve({ blob: new Blob(['old']), width: 16, height: 12, epoch: 1, sequence: 2 , scopeData: null})); await flush();
     expect(api.setRawControls).toHaveBeenCalledTimes(2); expect(createURL).toHaveBeenCalledTimes(2);
     expect(current?.url).toBe('blob:raw-2'); expect(current?.settings?.values['light.exposure']).toBe(2);
     expect(current?.pending).toBe(false); expect(revokeURL).toHaveBeenCalledWith('blob:raw-1');
@@ -1814,7 +1867,7 @@ describe('RAW document lifetime', () => {
     expect(api.openRawDocument).toHaveBeenCalledOnce();
     expect(api.abortRawWorkspaceRequests).not.toHaveBeenCalled();
 
-    await act(async () => pendingPreview.resolve({ blob: new Blob(['old-A']), width: 16, height: 12, epoch: 1, sequence: 1 }));
+    await act(async () => pendingPreview.resolve({ blob: new Blob(['old-A']), width: 16, height: 12, epoch: 1, sequence: 1 , scopeData: null}));
     await flush();
     expect(api.openRawDocument).toHaveBeenCalledOnce();
     expect(createURL).not.toHaveBeenCalled();
@@ -1827,7 +1880,7 @@ describe('RAW document lifetime', () => {
   it('rejects an old HTTP Preview after switching to JPEG', async () => {
     const pending = deferred<api.RawFrame>(); vi.mocked(api.rawPreview).mockReturnValueOnce(pending.promise);
     await render('raw'); await flush(); await render(null);
-    await act(async () => pending.resolve({ blob: new Blob(['old']), width: 16, height: 12, epoch: 1, sequence: 1 }));
+    await act(async () => pending.resolve({ blob: new Blob(['old']), width: 16, height: 12, epoch: 1, sequence: 1 , scopeData: null}));
     await flush(); expect(current).toBeNull(); expect(createURL).not.toHaveBeenCalled();
   });
   it('rejects the first A Preview after A to B to A when generation is unchanged', async () => {
@@ -1841,7 +1894,7 @@ describe('RAW document lifetime', () => {
     });
     vi.mocked(api.closeRawDocument).mockImplementation(async doc => { order.push(`close:${doc.assetId}`); });
     vi.mocked(api.rawPreview).mockImplementationOnce(() => oldPreview.promise).mockResolvedValue({
-      blob: new Blob(['current']), width: 16, height: 12, epoch: 1, sequence: 1 });
+      blob: new Blob(['current']), width: 16, height: 12, epoch: 1, sequence: 1 , scopeData: null});
 
     await render('a'); await flush();
     const firstA = vi.mocked(api.rawPreview).mock.calls[0]![0];
@@ -1857,7 +1910,7 @@ describe('RAW document lifetime', () => {
     expect(currentUrl).toBeDefined();
     expect(order).toEqual(['close:a', 'open:b', 'close:b', 'open:a']);
 
-    await act(async () => oldPreview.resolve({ blob: new Blob(['old-A']), width: 16, height: 12, epoch: 1, sequence: 2 }));
+    await act(async () => oldPreview.resolve({ blob: new Blob(['old-A']), width: 16, height: 12, epoch: 1, sequence: 2 , scopeData: null}));
     await flush();
     expect(current?.document?.documentToken).toBe(currentA.documentToken);
     expect(current?.url).toBe(currentUrl);
@@ -1870,7 +1923,7 @@ describe('RAW document lifetime', () => {
     decode = () => ++decodeCount === 1 ? oldDecode.promise : Promise.resolve();
     vi.mocked(api.openRawDocument).mockImplementation(async (workspaceId, assetId) => ({ workspaceId, assetId,
       handle: `handle-${++openCount}`, generation: 1, documentToken: String(openCount).padStart(32, '0'), revision: 1 }));
-    vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['frame']), width: 16, height: 12, epoch: 1, sequence: 1 });
+    vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['frame']), width: 16, height: 12, epoch: 1, sequence: 1 , scopeData: null});
 
     await render('a'); await flush();
     const oldCandidate = `blob:raw-${createURL.mock.calls.length}`;
@@ -2108,12 +2161,13 @@ describe('bounded RAW session renewal', () => {
     vi.mocked(api.rawPreview).mockImplementation(async (doc, sequence, _signal, kind = 'after', _target, _curve, _targeted, mixer) => ({
       blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence, kind,
       interactionSequence: mixer?.sequence,
-      histogram: mixer ? mixerHistogram : ordinaryHistogram,
+      scopeData: previewScopes(mixer ? mixerHistogram : ordinaryHistogram, mixer ? 220 : 20),
       frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4/3, fullWidth: 16, fullHeight: 12, window: null },
     }));
     await render('mixer-target'); await drain();
     expect(current?.frame).toBeTruthy();
-    expect(current?.scopeHistogram?.r[20]).toBe(2);
+    expect(current?.scopeData?.histogram?.r[20]).toBe(2);
+    expect(current?.scopeData?.waveform[20]).toBe(20);
     act(() => current!.toggleMixerTarget('hue'));
     expect(current?.mixerTargetActive).toBe('hue');
     let began = false;
@@ -2122,7 +2176,8 @@ describe('bounded RAW session renewal', () => {
     expect(api.beginRawMixerInteraction).toHaveBeenCalledWith(expect.objectContaining({ assetId: 'mixer-target' }), 'hue', .25, .75);
     act(() => current!.updateMixerTarget(3));
     await act(async () => { await vi.advanceTimersByTimeAsync(60); }); await drain();
-    expect(current?.scopeHistogram?.r[220]).toBe(13);
+    expect(current?.scopeData?.histogram?.r[220]).toBe(13);
+    expect(current?.scopeData?.waveform[220]).toBe(220);
     expect(api.updateRawMixerInteraction).toHaveBeenCalledWith(expect.anything(), expect.any(Number), expect.any(AbortSignal),
       expect.objectContaining({ quality: 'draft', mode: 'whole' }), expect.objectContaining({ target: 'hue', delta: 3, sequence: 1 }));
     expect(current?.mixerTargetValues).toEqual({ 'mixer.red.hue': 1.5, 'mixer.orange.hue': .75 });
@@ -2147,7 +2202,7 @@ describe('bounded RAW session renewal', () => {
         if (holdNextOrdinary) { holdNextOrdinary = false; return pending.promise; }
       }
       return { blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence, kind,
-        interactionSequence: mixer?.sequence,
+        interactionSequence: mixer?.sequence, scopeData: null,
         frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4/3, fullWidth: 16, fullHeight: 12, window: null } };
     });
     vi.mocked(api.cancelRawPreview).mockImplementation(async () => { order.push('cancel-preview'); });
@@ -2165,7 +2220,7 @@ describe('bounded RAW session renewal', () => {
     const ordinaryBeforeOwnedRetry = ordinaryCalls;
     act(() => current!.retryPreview()); await drain();
     expect(ordinaryCalls).toBe(ordinaryBeforeOwnedRetry);
-    pending.resolve({ blob: new Blob(['old']), width: 16, height: 12, epoch: 1, sequence: 2, kind: 'after' });
+    pending.resolve({ blob: new Blob(['old']), width: 16, height: 12, epoch: 1, sequence: 2, scopeData: null, kind: 'after' });
     await drain();
     await act(async () => { current!.finishMixerTarget(); await drain(); });
     expect(ordinaryCalls).toBeGreaterThan(ordinaryBeforeOwnedRetry);
@@ -2180,20 +2235,22 @@ describe('bounded RAW session renewal', () => {
     vi.mocked(api.rawPreview).mockImplementation(async (doc, sequence, _signal, kind = 'after', _target, _curve, _targeted, mixer) => {
       if (mixer && ++mixerPreviews === 1) throw new api.RawApiError('raw_connection_failed');
       return { blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence, kind,
-        interactionSequence: mixer?.sequence, histogram: mixer ? updatedHistogram : histogram,
+        interactionSequence: mixer?.sequence, scopeData: previewScopes(mixer ? updatedHistogram : histogram, mixer ? 220 : 20),
         frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4/3, fullWidth: 16, fullHeight: 12, window: null } };
     });
     await render('mixer-draft-preview-failure'); await drain();
-    expect(current?.scopeHistogram?.r[20]).toBe(2);
+    expect(current?.scopeData?.histogram?.r[20]).toBe(2);
+    expect(current?.scopeData?.waveform[20]).toBe(20);
     act(() => current!.toggleMixerTarget('hue'));
     act(() => { expect(current!.beginMixerTarget({ x: .4, y: .6 })).toBe(true); }); await drain();
     act(() => current!.updateMixerTarget(2));
     await act(async () => { await vi.advanceTimersByTimeAsync(60); }); await drain();
-    expect(current?.scopeHistogram?.r[20]).toBe(2);
+    expect(current?.scopeData?.histogram?.r[20]).toBe(2);
     expect(current?.mixerTargetActive).toBe('hue');
     act(() => current!.updateMixerTarget(1));
     await act(async () => { await vi.advanceTimersByTimeAsync(60); }); await drain();
-    expect(current?.scopeHistogram?.r[220]).toBe(13);
+    expect(current?.scopeData?.histogram?.r[220]).toBe(13);
+    expect(current?.scopeData?.waveform[220]).toBe(220);
     await act(async () => { current!.finishMixerTarget(); await drain(); });
     expect(mixerPreviews).toBe(2);
     expect(commitHistory).toHaveBeenCalledWith(expect.objectContaining({ operation: { kind: 'mixerTarget', metadata: { target: 'hue' } } }));
@@ -2204,6 +2261,7 @@ describe('bounded RAW session renewal', () => {
     vi.useFakeTimers();
     vi.mocked(api.rawPreview).mockImplementation(async (doc, sequence, _signal, kind = 'after', _target, _curve, _targeted, mixer) => ({
       blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence, kind, interactionSequence: mixer?.sequence,
+      scopeData: null,
       frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4/3, fullWidth: 16, fullHeight: 12, window: null },
     }));
     await render('mixer-cancel'); await drain();
@@ -2220,7 +2278,7 @@ describe('bounded RAW session renewal', () => {
   it('cancels the active Mixer Native owner before switching photos', async () => {
     vi.useFakeTimers();
     vi.mocked(api.rawPreview).mockImplementation(async (doc, sequence, _signal, kind = 'after') => ({
-      blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence, kind,
+      blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence, kind, scopeData: null,
       frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4/3, fullWidth: 16, fullHeight: 12, window: null },
     }));
     await render('mixer-depart'); await drain();
@@ -2237,7 +2295,7 @@ describe('bounded RAW session renewal', () => {
     vi.mocked(api.readRawSettings).mockImplementation(async doc => ({ ...await readSettings(doc),
       beforeKey: String(doc.generation).padStart(64, '0') }));
     vi.mocked(api.rawPreview).mockImplementation(async (doc, _serial, _signal, kind = 'after') => ({
-      blob: new Blob(), width: 16, height: 12, epoch: 1, sequence: 1, kind,
+      blob: new Blob(), width: 16, height: 12, epoch: 1, sequence: 1, scopeData: null, kind,
       ...(kind === 'before' ? { key: doc.beforeKey! } : {}) }));
     await render('a', true); await drain();
     const before = current?.beforeUrl;
@@ -2413,7 +2471,7 @@ describe('bounded RAW session renewal', () => {
     const gate = deferred<api.RawFrame>(); vi.mocked(api.rawPreview).mockReturnValueOnce(gate.promise);
     act(() => current!.flushControls()); await drain();
     expect(current?.regenerating).toBe(false); await render(null);
-    await act(async () => gate.resolve({ blob: new Blob(['stale']), width: 16, height: 12, epoch: 2, sequence: 1 })); await drain();
+    await act(async () => gate.resolve({ blob: new Blob(['stale']), width: 16, height: 12, epoch: 2, sequence: 1 , scopeData: null})); await drain();
     expect(current).toBeNull(); expect(createURL).toHaveBeenCalledTimes(2);
     expect(api.releaseRawWorkspace).toHaveBeenCalledOnce();
     expect(api.closeRawDocument).toHaveBeenCalledOnce();
@@ -2464,7 +2522,7 @@ describe('bounded RAW session renewal', () => {
 
 it('isolates crop display mode, drops delayed edit decode on exit, and disables normal sampling surfaces',async()=>{
   const crop:api.RawCrop={geometry:{rect:{x0:.2,y0:.2,x1:.8,y1:.8},angle:0},aspect:null,flip_h:false,flip_v:false};
-  vi.mocked(api.rawPreview).mockImplementation(async(doc,_serial,_signal,_kind,target)=>({blob:new Blob(['png']),width:16,height:12,epoch:1,sequence:1,quality:'full',
+  vi.mocked(api.rawPreview).mockImplementation(async(doc,_serial,_signal,_kind,target)=>({blob:new Blob(['png']),width:16,height:12,epoch:1,sequence:1, scopeData: null,quality:'full',
     frame:{geometryId:target?.mode==='crop-edit'?'e'.repeat(64):'a'.repeat(64),nativeWidth:4000,nativeHeight:3000,aspect:4/3,fullWidth:16,fullHeight:12,window:null},
     ...(target?.mode==='crop-edit'?{cropDisplay:{canonicalGeometry:{crop,orientation:'Normal'},bitmapSpace:'oriented-warped-unstraightened-flipped' as const,settingsFingerprint:doc.settingsFingerprint!}}:{})}));
   await render('a');await flush();
@@ -2507,7 +2565,7 @@ it.each(['drag','straighten'] as const)('retains paired crop pixels through %s A
  vi.mocked(api.readRawSettings).mockImplementation(async doc=>({...rawSettings(doc),crop:structuredClone(initial),orientation:'Normal'}));
  vi.mocked(api.beginRawGeometry).mockImplementation(async(doc,id)=>({...doc,gestureId:id,sequence:-1}));
  const ack=deferred<void>(),preview=deferred<void>();let hold=false;
- const frame=(doc:api.RawDocument,target?:api.RawDisplayTarget):api.RawFrame=>({blob:new Blob(['png']),width:16,height:12,epoch:1,sequence:1,
+ const frame=(doc:api.RawDocument,target?:api.RawDisplayTarget):api.RawFrame=>({blob:new Blob(['png']),width:16,height:12,epoch:1,sequence:1, scopeData: null,
   frame:{geometryId:target?.mode==='crop-edit'?'e'.repeat(64):'a'.repeat(64),nativeWidth:4000,nativeHeight:3000,aspect:4/3,fullWidth:16,fullHeight:12,window:null},
   ...(target?.mode==='crop-edit'?{cropDisplay:{canonicalGeometry:{crop:structuredClone((doc as api.RawSettings).crop!),orientation:'Normal'},settingsFingerprint:doc.settingsFingerprint!,bitmapSpace:'oriented-warped-unstraightened-flipped'}}:{})});
  vi.mocked(api.rawPreview).mockImplementation(async(doc,_n,_signal,_kind,target)=>{if(hold)await preview.promise;return frame(doc,target);});
@@ -2544,7 +2602,7 @@ it.each(['mutation','commit','preview'] as const)('keeps a coherent Crop snapsho
  const initial:api.RawCrop={geometry:{rect:{x0:.2,y0:.2,x1:.8,y1:.8},angle:0},aspect:null,flip_h:false,flip_v:false};
  vi.mocked(api.readRawSettings).mockImplementation(async doc=>({...rawSettings(doc),crop:structuredClone(initial),orientation:'Normal'}));
  vi.mocked(api.beginRawGeometry).mockImplementation(async(doc,id)=>({...doc,gestureId:id,sequence:-1}));
- vi.mocked(api.rawPreview).mockImplementation(async(doc,_n,_s,_kind,target)=>({blob:new Blob(['png']),width:16,height:12,epoch:1,sequence:1,frame:{geometryId:'e'.repeat(64),nativeWidth:4000,nativeHeight:3000,aspect:4/3,fullWidth:16,fullHeight:12,window:null},
+ vi.mocked(api.rawPreview).mockImplementation(async(doc,_n,_s,_kind,target)=>({blob:new Blob(['png']),width:16,height:12,epoch:1,sequence:1, scopeData: null,frame:{geometryId:'e'.repeat(64),nativeWidth:4000,nativeHeight:3000,aspect:4/3,fullWidth:16,fullHeight:12,window:null},
   ...(target?.mode==='crop-edit'?{cropDisplay:{canonicalGeometry:{crop:structuredClone((doc as api.RawSettings).crop!),orientation:'Normal'},settingsFingerprint:doc.settingsFingerprint!,bitmapSpace:'oriented-warped-unstraightened-flipped' as const}}:{})}));
  vi.mocked(api.updateRawGeometry).mockReset().mockImplementation(async(doc,id,sequence)=>{if(failure==='mutation')throw new api.RawApiError('raw_connection_failed');
   return {...doc as api.RawSettings,revision:doc.revision+1,settingsFingerprint:'f'.repeat(64),crop:{...initial,geometry:{...initial.geometry,angle:20}},gestureId:id,sequence};});
@@ -2565,7 +2623,7 @@ function cropVisualFixture(){
  vi.mocked(api.readRawSettings).mockImplementation(async doc=>({...rawSettings(doc),crop,orientation:'Normal'}));
  vi.mocked(api.beginRawGeometry).mockImplementation(async(doc,id)=>({...doc,gestureId:id,sequence:-1}));
  vi.mocked(api.updateRawGeometry).mockImplementation(async(doc,id,sequence,op)=>({...doc as api.RawSettings,revision:doc.revision+1,settingsFingerprint:'f'.repeat(64),crop:{...crop,geometry:{...crop.geometry,angle:op.type==='straighten'?op.params.angle:0}},gestureId:id,sequence}));
- vi.mocked(api.rawPreview).mockImplementation(async(doc,_n,_signal,_kind,target)=>({blob:new Blob(['png']),width:16,height:12,epoch:1,sequence:1,
+ vi.mocked(api.rawPreview).mockImplementation(async(doc,_n,_signal,_kind,target)=>({blob:new Blob(['png']),width:16,height:12,epoch:1,sequence:1, scopeData: null,
   frame:{geometryId:'e'.repeat(64),nativeWidth:4000,nativeHeight:3000,aspect:4/3,fullWidth:16,fullHeight:12,window:null},...(target?.mode==='crop-edit'?{cropDisplay:{settingsFingerprint:doc.settingsFingerprint!,canonicalGeometry:{crop:structuredClone((doc as api.RawSettings).crop!),orientation:'Normal'},bitmapSpace:'oriented-warped-unstraightened-flipped' as const}}:{})}));
  return crop;
 }
@@ -2629,7 +2687,7 @@ it('displays Full Whole Frame without diagnostics and releases its URL on depart
   const frame = { geometryId: 'a'.repeat(64), nativeWidth: 6000, nativeHeight: 4500, aspect: 4 / 3,
     fullWidth: 16, fullHeight: 12, window: null };
   vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12,
-    epoch: 1, sequence: 1, kind: 'after', quality: 'full', frame });
+    epoch: 1, sequence: 1, scopeData: null, kind: 'after', quality: 'full', frame });
   await render('a'); await flush();
   expect(current).toMatchObject({ status: 'ready', width: 16, height: 12, quality: 'full', frame });
   const url = current!.url!;
@@ -2642,7 +2700,7 @@ it('keeps a conflicting Point Color release owner and retries the same ID on a l
   const pointColor = { lum: .5, chroma: .1, hue: 20, hue_shift: 0, sat_shift: 0, lum_shift: 0, variance: 0,
     range: 50, hue_range: 50, sat_range: 50, lum_range: 50 };
   vi.mocked(api.readRawSettings).mockImplementation(async doc => ({ ...rawSettings(doc), point_colors: [pointColor] }));
-  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1,
+  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1, scopeData: null,
     frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4/3,
       fullWidth: 16, fullHeight: 12, window: null } });
   vi.mocked(api.cancelRawPointColorInteraction).mockResolvedValue();
@@ -2673,7 +2731,7 @@ it.each([
   const pointColor = { lum: .5, chroma: .1, hue: 20, hue_shift: 0, sat_shift: 0, lum_shift: 0, variance: 0,
     range: 50, hue_range: 50, sat_range: 50, lum_range: 50 };
   vi.mocked(api.readRawSettings).mockImplementation(async doc => ({ ...rawSettings(doc), point_colors: [pointColor] }));
-  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1,
+  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1, scopeData: null,
     frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4/3,
       fullWidth: 16, fullHeight: 12, window: null } });
   vi.mocked(api.cancelRawPointColorInteraction).mockResolvedValue();
@@ -2697,7 +2755,7 @@ it('retries a pre-send Point Color release failure once with the same workspace 
   const pointColor = { lum: .5, chroma: .1, hue: 20, hue_shift: 0, sat_shift: 0, lum_shift: 0, variance: 0,
     range: 50, hue_range: 50, sat_range: 50, lum_range: 50 };
   vi.mocked(api.readRawSettings).mockImplementation(async doc => ({ ...rawSettings(doc), point_colors: [pointColor] }));
-  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1,
+  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1, scopeData: null,
     frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4/3,
       fullWidth: 16, fullHeight: 12, window: null } });
   vi.mocked(api.cancelRawPointColorInteraction).mockResolvedValue();
@@ -2721,7 +2779,7 @@ it('retains the release owner when status lookup fails and retries it on a later
   const pointColor = { lum: .5, chroma: .1, hue: 20, hue_shift: 0, sat_shift: 0, lum_shift: 0, variance: 0,
     range: 50, hue_range: 50, sat_range: 50, lum_range: 50 };
   vi.mocked(api.readRawSettings).mockImplementation(async doc => ({ ...rawSettings(doc), point_colors: [pointColor] }));
-  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1,
+  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1, scopeData: null,
     frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4/3,
       fullWidth: 16, fullHeight: 12, window: null } });
   let created = 0;
@@ -2783,7 +2841,7 @@ it.each((['discard', 'create', 'open', 'settings'] as const).flatMap(stage =>
       return { ...rawSettings(doc), point_colors: doc.workspaceId === 'source-ws' ? [pointColor] : [] };
     });
     vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12,
-      epoch: 1, sequence: 1, frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000,
+      epoch: 1, sequence: 1, scopeData: null, frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000,
         aspect: 4/3, fullWidth: 16, fullHeight: 12, window: null } });
     vi.mocked(api.cancelRawPointColorInteraction).mockRejectedValueOnce(new api.RawApiError('raw_connection_failed'));
     vi.mocked(api.discardRawWorkspace).mockImplementation(async () => stage === 'discard' ? discardGate.promise : undefined);
@@ -2853,7 +2911,7 @@ it.each([['raw_connection_failed', undefined], ['raw_workspace_conflict', 409], 
     ? sourceDoc : { ...nextDoc, workspaceId, assetId });
   vi.mocked(api.readRawSettings).mockImplementation(async doc => ({ ...rawSettings(doc),
     point_colors: doc.workspaceId === 'recovery-source' ? [pointColor] : [] }));
-  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1,
+  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1, scopeData: null,
     frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4/3,
       fullWidth: 16, fullHeight: 12, window: null } });
   vi.mocked(api.cancelRawPointColorInteraction).mockRejectedValueOnce(new api.RawApiError('raw_connection_failed'));
@@ -2901,7 +2959,7 @@ it('retries an uncertain Recovery discard only for its original workspace after 
   vi.mocked(api.createRawWorkspace).mockImplementation(async () => ++created === 1 ? 'recovery-source' : 'recovery-next');
   vi.mocked(api.readRawSettings).mockImplementation(async doc => ({ ...rawSettings(doc),
     point_colors: doc.workspaceId === 'recovery-source' ? [pointColor] : [] }));
-  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1,
+  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1, scopeData: null,
     frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4/3,
       fullWidth: 16, fullHeight: 12, window: null } });
   vi.mocked(api.cancelRawPointColorInteraction).mockRejectedValueOnce(new api.RawApiError('raw_connection_failed'));
@@ -2933,7 +2991,7 @@ it('retains a Recovery discard owner after status lookup failure for a later ope
   vi.mocked(api.createRawWorkspace).mockImplementation(async () => ++created === 1 ? 'recovery-source' : 'recovery-next');
   vi.mocked(api.readRawSettings).mockImplementation(async doc => ({ ...rawSettings(doc),
     point_colors: doc.workspaceId === 'recovery-source' ? [pointColor] : [] }));
-  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1,
+  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1, scopeData: null,
     frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4/3,
       fullWidth: 16, fullHeight: 12, window: null } });
   vi.mocked(api.cancelRawPointColorInteraction).mockRejectedValueOnce(new api.RawApiError('raw_connection_failed'));
@@ -2978,7 +3036,7 @@ it('retains a stale Recovery workspace owner after an uncertain release until a 
   vi.mocked(api.readRawSettings).mockImplementation(async doc => ({ ...rawSettings(doc),
     point_colors: doc.workspaceId === 'recovery-source' ? [pointColor] : [] }));
   vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12,
-    epoch: 1, sequence: 1, frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000,
+    epoch: 1, sequence: 1, scopeData: null, frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000,
       aspect: 4/3, fullWidth: 16, fullHeight: 12, window: null } });
   vi.mocked(api.cancelRawPointColorInteraction).mockRejectedValueOnce(new api.RawApiError('raw_connection_failed'));
   vi.mocked(api.discardRawWorkspace).mockResolvedValue();
@@ -3011,7 +3069,7 @@ it('keeps a Point Color owner at the saving boundary when History outcome is unk
   const pointColor = { lum: .5, chroma: .1, hue: 20, hue_shift: 0, sat_shift: 0, lum_shift: 0, variance: 0,
     range: 50, hue_range: 50, sat_range: 50, lum_range: 50 };
   vi.mocked(api.readRawSettings).mockImplementation(async doc => ({ ...rawSettings(doc), point_colors: [pointColor] }));
-  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1,
+  vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1, scopeData: null,
     quality: 'draft', interactionId: 'd'.repeat(32), interactionSequence: 1,
     frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4/3,
       fullWidth: 16, fullHeight: 12, window: null } });
