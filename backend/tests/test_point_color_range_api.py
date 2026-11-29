@@ -139,6 +139,7 @@ def test_point_color_range_real_native_http(local, tmp_path, monkeypatch):
 def test_whole_rejects_mismatched_range_metadata(actual):
     from tests.test_lightcraft_raw import image_result
     result = image_result()
+    result['content'].pop()
     meta = json.loads(result['content'][1]['text'])
     if actual is not None:
         meta['pointColorRangeIndex'] = actual

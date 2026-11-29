@@ -794,13 +794,16 @@ def test_point_color_history_dispatch_uses_existing_mutation_recovery(tmp_path, 
     asyncio.run(run())
 
 
+_WAVEFORM_FIXTURE = bytes((index * 37 + 11) % 256 for index in range(module.WAVEFORM_BYTES))
+
+
 def image_result(photo=1, data=None, w=16, h=12):
     samples = w * h
     histogram = {channel: [0] * 256 for channel in ("r", "g", "b", "luma")}
     for channel, value in zip(("r", "g", "b", "luma"), (30, 50, 80, 42)):
         histogram[channel][value] = samples
     histogram["samples"] = samples
-    waveform = base64.b64encode(bytes(module.WAVEFORM_BYTES)).decode("ascii")
+    waveform = base64.b64encode(_WAVEFORM_FIXTURE).decode("ascii")
     return {"isError": False, "content": [
         {"type": "image", "data": base64.b64encode(data or png(w, h)).decode(), "mimeType": "image/png"},
         {"type": "text", "text": json.dumps({"id": photo, "width": w, "height": h, "histogram": histogram})},
@@ -1364,6 +1367,7 @@ def test_import_edit_readback_restore_preview_and_capacity(tmp_path):
             assert frame.scope_data is not None
             assert len(frame.scope_data.histogram) == module.HISTOGRAM_BYTES
             assert len(frame.scope_data.waveform) == module.WAVEFORM_BYTES
+            assert frame.scope_data.waveform == _WAVEFORM_FIXTURE
             assert int.from_bytes(frame.scope_data.histogram[30 * 4:31 * 4], "little") == 192
             assert int.from_bytes(frame.scope_data.histogram[-4:], "little") == 192
             assert frame.handle == handle and frame.revision == restored.revision
