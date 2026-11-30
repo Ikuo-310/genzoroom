@@ -217,6 +217,7 @@ def test_real_native_before_after_and_draft_full(tmp_path):
             async with asyncio.timeout(30):
                 while manager.status().state in ('starting', 'initializing'):
                     await asyncio.sleep(.05)
+            assert manager.artifact_info()['vectorscopeContract'] == 1
             handle, state = await raw.open_raw('before-draft-live', str(source))
             before = await raw.request_preview(handle, state.revision, kind='before')
             state = await raw.set_controls(handle, {'light.exposure': 1.0}, state.revision)
@@ -226,6 +227,7 @@ def test_real_native_before_after_and_draft_full(tmp_path):
             assert before.frame and after.frame
             assert before.frame['geometryId'] == after.frame['geometryId']
             assert before.data != after.data
+            assert len(before.scope_data.vectorscope) == len(after.scope_data.vectorscope) == 264_196
             interaction = await raw.begin_curve_interaction(handle, 'master', state.revision, 'targeted')
             update = await raw.update_targeted_curve_interaction(handle, interaction, state.revision,
                 {'x': .4, 'y': .6}, [10], max_side=512)
@@ -233,6 +235,7 @@ def test_real_native_before_after_and_draft_full(tmp_path):
             assert draft.kind == 'after' and draft.quality == 'draft'
             assert draft.interaction_id == interaction and draft.interaction_sequence == update.sequence
             assert draft.frame and draft.frame['geometryId'] == after.frame['geometryId']
+            assert len(draft.scope_data.vectorscope) == 264_196
             await raw.cancel_curve_interaction(handle, interaction, state.revision)
         finally:
             await raw.close()

@@ -41,7 +41,7 @@ HISTORY_CONFLICTS = {"raw_history_save_pending", "raw_history_commit_required", 
                      "raw_mixer_interaction_conflict", "raw_point_color_interaction_conflict"}
 LEASE_SECONDS = 180
 LEASE_POLL_SECONDS = 15
-RAW_PREVIEW_MIME = "application/vnd.genzoroom.raw-preview-v2"
+RAW_PREVIEW_MIME = "application/vnd.genzoroom.raw-preview-v3"
 
 
 def _public_region_mapping_reason(mapping, revision, target):
@@ -1336,7 +1336,7 @@ class RawPreviewApi:
         if frame.key:
             headers["X-Raw-Before-Key"] = frame.key
         response_body = frame.data if frame.scope_data is None else b"".join((
-            frame.data, frame.scope_data.histogram, frame.scope_data.waveform))
+            frame.data, frame.scope_data.histogram, frame.scope_data.waveform, frame.scope_data.vectorscope))
         lightcraft_log("raw.preview.complete", level="debug", assetId=doc["assetId"],
                        generation=frame.handle.generation, revision=frame.revision, bytes=len(response_body), kind=kind)
         self._touched = monotonic()

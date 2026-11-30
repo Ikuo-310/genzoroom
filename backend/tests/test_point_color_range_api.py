@@ -77,7 +77,7 @@ def test_point_color_range_real_native_http(local, tmp_path, monkeypatch):
                     assert response.status_code == 200, response.text
                     assert response.headers['x-raw-point-color-range-index'] == str(index)
                     png_bytes = int(response.headers['x-raw-png-bytes'])
-                    assert response.headers['content-type'] == 'application/vnd.genzoroom.raw-preview-v2'
+                    assert response.headers['content-type'] == 'application/vnd.genzoroom.raw-preview-v3'
                     assert response.content.startswith(b'\x89PNG\r\n\x1a\n')
                     assert len(response.content) == png_bytes
                     assert response.headers['content-length'] == str(png_bytes)
@@ -87,8 +87,8 @@ def test_point_color_range_real_native_http(local, tmp_path, monkeypatch):
                 normal = await http.post(endpoint + '/preview', json=whole_target(doc, serial=3, quality='full'))
                 assert normal.status_code == 200 and 'x-raw-point-color-range-index' not in normal.headers
                 normal_png_bytes = int(normal.headers['x-raw-png-bytes'])
-                assert normal.headers['content-type'] == 'application/vnd.genzoroom.raw-preview-v2'
-                assert len(normal.content) == normal_png_bytes + 69_636
+                assert normal.headers['content-type'] == 'application/vnd.genzoroom.raw-preview-v3'
+                assert len(normal.content) == normal_png_bytes + 333_832
                 assert normal.headers['content-length'] == str(len(normal.content))
                 manager._session.point_color_range = False
                 unsupported = await http.post(endpoint + '/preview', json=whole_target(doc, serial=4, quality='full')
@@ -158,7 +158,7 @@ def test_point_color_range_real_native_http(local, tmp_path, monkeypatch):
                 assert updated.status_code == 200, updated.text
                 draft = await http.post(base + '/preview', json=common | {'interactionSequence':2,'pointColorRangeIndex':1})
                 assert draft.status_code == 200, (draft.text, dict(draft.headers))
-                assert draft.headers['content-type'] == 'application/vnd.genzoroom.raw-preview-v2'
+                assert draft.headers['content-type'] == 'application/vnd.genzoroom.raw-preview-v3'
                 draft_png_bytes = int(draft.headers['x-raw-png-bytes'])
                 assert draft.content.startswith(b'\x89PNG\r\n\x1a\n')
                 assert len(draft.content) == draft_png_bytes == int(draft.headers['content-length'])
@@ -176,7 +176,7 @@ def test_point_color_range_real_native_http(local, tmp_path, monkeypatch):
 def test_whole_rejects_mismatched_range_metadata(actual):
     from tests.test_lightcraft_raw import image_result
     result = image_result()
-    result['content'].pop()
+    result['content'] = result['content'][:2]
     meta = json.loads(result['content'][1]['text'])
     if actual is not None:
         meta['pointColorRangeIndex'] = actual
@@ -233,7 +233,7 @@ def test_full_frame_only_range_requests_supersede_older_modes(tmp_path, monkeypa
                 meta = json.loads(output['content'][1]['text'])
                 meta['pointColorRangeIndex'] = point_color_range_index
                 output['content'][1]['text'] = json.dumps(meta)
-                output['content'].pop()
+                del output['content'][2:]
             return output
 
         monkeypatch.setattr(manager, '_raw_preview', render)

@@ -22,7 +22,7 @@ def write_receipt(executable, **changes):
              **({'pointColorRangeContract': 1} if MANAGED.get('pointColorRangeContract') == 1 else {}),
              **({'sharpenPreviewContract': 1} if MANAGED.get('sharpenPreviewContract') == 1 else {}),
              **({'headlessResidentContract': 1} if MANAGED.get('headlessResidentContract') == 1 else {}),
-             'histogramContract': 1, 'waveformContract': 2, **changes}
+             'histogramContract': 1, 'waveformContract': 2, 'vectorscopeContract': 1, **changes}
     executable.with_suffix('.genzoroom.json').write_text(json.dumps(value), encoding='utf-8')
     return digest
 
@@ -40,6 +40,7 @@ def write_receipt(executable, **changes):
     {'headlessResidentContract': True}, {'headlessResidentContract': 2}, {'headlessResidentContract': None},
     {'histogramContract': True}, {'histogramContract': 2}, {'histogramContract': None},
     {'waveformContract': True}, {'waveformContract': 1}, {'waveformContract': 3}, {'waveformContract': None},
+    {'vectorscopeContract': True}, {'vectorscopeContract': 2}, {'vectorscopeContract': None},
 ])
 def test_receipt_mismatch_never_claims_a_managed_version(tmp_path, changes):
     executable = tmp_path / 'engine.exe'
@@ -137,6 +138,17 @@ def test_receipt_without_waveform_contract_is_not_managed(tmp_path):
     assert verified_artifact(executable, digest, ENGINE_VERSION) is None
 
 
+def test_receipt_without_vectorscope_contract_is_not_managed(tmp_path):
+    executable = tmp_path / 'engine.exe'
+    executable.write_bytes(b'actual engine')
+    digest = write_receipt(executable)
+    path = executable.with_suffix('.genzoroom.json')
+    receipt = json.loads(path.read_text(encoding='utf-8'))
+    del receipt['vectorscopeContract']
+    path.write_text(json.dumps(receipt), encoding='utf-8')
+    assert verified_artifact(executable, digest, ENGINE_VERSION) is None
+
+
 @pytest.mark.parametrize('contract', ['beforeAfterContract', 'draftContract'])
 def test_receipt_without_preview_contract_is_not_managed(tmp_path, contract):
     executable = tmp_path / 'engine.exe'
@@ -159,6 +171,7 @@ def test_runtime_attestation_belongs_only_to_the_ready_generation(tmp_path):
         assert manager.artifact_info()['version'] == ENGINE_VERSION
         assert manager.artifact_info()['histogramContract'] == 1
         assert manager.artifact_info()['waveformContract'] == 2
+        assert manager.artifact_info()['vectorscopeContract'] == 1
         await manager.close()
         assert manager.artifact_info() is None
         (tmp_path / 'lightcraft-cli.genzoroom.json').write_text('{}', encoding='utf-8')
@@ -289,18 +302,21 @@ def test_unattested_process_cannot_import_or_stamp_a_recipe_tuple(tmp_path):
     asyncio.run(run())
 
 
-@pytest.mark.parametrize('waveform_contract', [None, 1])
-def test_raw_entry_rejects_artifact_without_or_with_legacy_waveform_contract(tmp_path, waveform_contract):
+@pytest.mark.parametrize(('contract_key', 'contract_value'), [
+    ('waveformContract', None), ('waveformContract', 1),
+    ('vectorscopeContract', None), ('vectorscopeContract', 2), ('vectorscopeContract', True),
+])
+def test_raw_entry_rejects_artifact_without_or_with_legacy_scope_contract(tmp_path, contract_key, contract_value):
     from lightcraft_mcp import LightCraftError
     from tests.test_lightcraft_raw import create
 
     async def run():
         raw, manager, children, files = await create(tmp_path)
         try:
-            if waveform_contract is None:
-                manager._artifact.pop('waveformContract')
+            if contract_value is None:
+                manager._artifact.pop(contract_key)
             else:
-                manager._artifact['waveformContract'] = waveform_contract
+                manager._artifact[contract_key] = contract_value
             with pytest.raises(LightCraftError, match='raw_unverified_artifact'):
                 await raw.open_raw('synthetic-source', files[0])
             assert not children[0].commands
@@ -329,6 +345,23 @@ def test_managed_manifest_rejects_missing_waveform_contract(tmp_path, monkeypatc
     manifest.parent.mkdir(parents=True)
     value = dict(MANAGED)
     del value['waveformContract']
+    manifest.write_text(json.dumps(value), encoding='utf-8')
+    monkeypatch.setattr('lightcraft_artifact.sys._MEIPASS', str(root), raising=False)
+
+    with pytest.raises(ValueError, match='invalid managed LightCraft manifest'):
+        managed_manifest()
+
+
+@pytest.mark.parametrize('contract', [None, True, 2])
+def test_managed_manifest_rejects_missing_or_invalid_vectorscope_contract(tmp_path, monkeypatch, contract):
+    root = tmp_path / 'bundle'
+    manifest = root / 'native' / 'lightcraft' / 'manifest.json'
+    manifest.parent.mkdir(parents=True)
+    value = dict(MANAGED)
+    if contract is None:
+        del value['vectorscopeContract']
+    else:
+        value['vectorscopeContract'] = contract
     manifest.write_text(json.dumps(value), encoding='utf-8')
     monkeypatch.setattr('lightcraft_artifact.sys._MEIPASS', str(root), raising=False)
 

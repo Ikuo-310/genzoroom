@@ -796,6 +796,8 @@ def test_point_color_history_dispatch_uses_existing_mutation_recovery(tmp_path, 
 
 _WAVEFORM_FIXTURE = bytes((index * 37 + 11 + (index // 16_384) * 53) % 256
                           for index in range(module.WAVEFORM_BYTES))
+_VECTORSCOPE_FIXTURE = bytes((index * 29 + 7 + (index // 65_536) * 31) % 256
+                             for index in range(module.VECTORSCOPE_BYTES))
 
 
 def image_result(photo=1, data=None, w=16, h=12):
@@ -805,10 +807,12 @@ def image_result(photo=1, data=None, w=16, h=12):
         histogram[channel][value] = samples
     histogram["samples"] = samples
     waveform = base64.b64encode(_WAVEFORM_FIXTURE).decode("ascii")
+    vectorscope = base64.b64encode(_VECTORSCOPE_FIXTURE).decode("ascii")
     return {"isError": False, "content": [
         {"type": "image", "data": base64.b64encode(data or png(w, h)).decode(), "mimeType": "image/png"},
         {"type": "text", "text": json.dumps({"id": photo, "width": w, "height": h, "histogram": histogram})},
-        {"type": "text", "text": module.WAVEFORM_PREFIX + waveform}]}
+        {"type": "text", "text": module.WAVEFORM_PREFIX + waveform},
+        {"type": "text", "text": module.VECTORSCOPE_PREFIX + vectorscope}]}
 
 
 def merge(base, patch):
@@ -900,7 +904,7 @@ class RawProcess(FakeProcess):
         if message["method"] == "tools/list":
             def preview_tool(properties):
                 return {"name": "render_preview", "_meta": {"genzoroom.histogramContract": 1,
-                            "genzoroom.waveformContract": 2},
+                            "genzoroom.waveformContract": 2, "genzoroom.vectorscopeContract": 1},
                         "inputSchema": {"properties": properties}}
             if self.sharpen_preview_supported:
                 return reply(self.stdout, message, {"tools": [preview_tool({
@@ -1030,7 +1034,7 @@ class RawProcess(FakeProcess):
                             metadata["cropEdit"] = True
                             result["content"][1]["text"] = json.dumps(metadata)
                         if any(key in args for key in ("crop_edit", "simple_crop", "point_color_range_index", "sharpen_preview")):
-                            result["content"].pop()
+                            del result["content"][2:]
                         if self.bad_image:
                             result["content"][0]["data"] = "broken"
                         reply(self.stdout, message, result)
@@ -1313,7 +1317,7 @@ async def create(tmp_path, *, timeouts=QUICK, adaptive=False, point_color_range=
     exe.with_suffix('.genzoroom.json').write_text(json.dumps({
         **{key: MANAGED[key] for key in ('version', 'commit', 'patches')},
         'binarySha256': hashlib.sha256(b'fake').hexdigest(),
-        'wholeFrameContract': 1, 'histogramContract': 1, 'waveformContract': 2,
+        'wholeFrameContract': 1, 'histogramContract': 1, 'waveformContract': 2, 'vectorscopeContract': 1,
         **{key: 1 for key in ('cropEditContract', 'beforeAfterContract', 'draftContract', 'regionContract')
            if MANAGED.get(key) == 1},
         **({'geometryDescriptorContract': MANAGED['geometryDescriptorContract']}
@@ -1368,7 +1372,9 @@ def test_import_edit_readback_restore_preview_and_capacity(tmp_path):
             assert frame.scope_data is not None
             assert len(frame.scope_data.histogram) == module.HISTOGRAM_BYTES
             assert len(frame.scope_data.waveform) == module.WAVEFORM_BYTES
+            assert len(frame.scope_data.vectorscope) == module.VECTORSCOPE_BYTES
             assert frame.scope_data.waveform == _WAVEFORM_FIXTURE
+            assert frame.scope_data.vectorscope == _VECTORSCOPE_FIXTURE
             assert frame.scope_data.waveform[49_152:] == _WAVEFORM_FIXTURE[49_152:]
             assert int.from_bytes(frame.scope_data.histogram[30 * 4:31 * 4], "little") == 192
             assert int.from_bytes(frame.scope_data.histogram[-4:], "little") == 192
@@ -2579,6 +2585,10 @@ def test_image_validation_cancel_is_owned_and_next_preview_waits(tmp_path, monke
                                    "waveform_v1_prefix", "waveform_length", "waveform_legacy_length",
                                    "waveform_padding", "waveform_noncanonical", "waveform_non_ascii", "waveform_character", "waveform_whitespace",
                                    "waveform_type", "waveform_text_type", "waveform_order",
+                                   "vectorscope_missing", "vectorscope_extra", "vectorscope_prefix",
+                                   "vectorscope_length", "vectorscope_padding", "vectorscope_noncanonical",
+                                   "vectorscope_character", "vectorscope_type", "vectorscope_text_type",
+                                   "vectorscope_order", "private_vectorscope_metadata",
                                    "truncated", "crc", "trailing", "huge", "structured"])
 def test_png_response_validation(invalid):
     result = image_result()
@@ -2613,6 +2623,22 @@ def test_png_response_validation(invalid):
     elif invalid == "waveform_type": result["content"][2]["type"] = "image"
     elif invalid == "waveform_text_type": result["content"][2]["text"] = None
     elif invalid == "waveform_order": result["content"][1], result["content"][2] = result["content"][2], result["content"][1]
+    elif invalid == "vectorscope_missing": result["content"].pop()
+    elif invalid == "vectorscope_extra": result["content"].append(result["content"][3].copy())
+    elif invalid == "vectorscope_prefix": result["content"][3]["text"] = "wrong:" + result["content"][3]["text"].split(":", 1)[1]
+    elif invalid == "vectorscope_length": result["content"][3]["text"] = result["content"][3]["text"][:-4]
+    elif invalid == "vectorscope_padding": result["content"][3]["text"] = result["content"][3]["text"][:-2] + "=A"
+    elif invalid == "vectorscope_noncanonical":
+        encoded = base64.b64encode(bytes(module.VECTORSCOPE_BYTES)).decode("ascii")
+        result["content"][3]["text"] = module.VECTORSCOPE_PREFIX + encoded[:-3] + "B=="
+    elif invalid == "vectorscope_character": result["content"][3]["text"] = result["content"][3]["text"][:-3] + "!="
+    elif invalid == "vectorscope_type": result["content"][3]["type"] = "image"
+    elif invalid == "vectorscope_text_type": result["content"][3]["text"] = None
+    elif invalid == "vectorscope_order": result["content"][2], result["content"][3] = result["content"][3], result["content"][2]
+    elif invalid == "private_vectorscope_metadata":
+        metadata = json.loads(text["text"])
+        metadata["_genzoroom_vectorscope"] = "private"
+        text["text"] = json.dumps(metadata)
     elif invalid.startswith("histogram_"):
         metadata = json.loads(text["text"])
         if invalid == "histogram_missing": metadata.pop("histogram")
@@ -2652,6 +2678,7 @@ def test_histogram_validator_does_not_recheck_native_bin_sum():
     expected_histogram[-4:] = (191).to_bytes(4, "little")
     assert validated[4].histogram == bytes(expected_histogram)
     assert validated[4].waveform == _WAVEFORM_FIXTURE
+    assert validated[4].vectorscope == _VECTORSCOPE_FIXTURE
 
 
 def test_special_whole_preview_validates_histogram_without_packing_scope(monkeypatch):
@@ -2663,13 +2690,13 @@ def test_special_whole_preview_validates_histogram_without_packing_scope(monkeyp
     monkeypatch.setattr(module.struct, "pack", track_pack)
 
     result = image_result()
-    result["content"].pop()
+    result["content"] = result["content"][:2]
     validated = _validate_png(result, 1, 1024, include_scope=False)
     assert validated[4] is None
     assert "<1025I" not in packed_formats
 
     invalid_histogram = image_result()
-    invalid_histogram["content"].pop()
+    invalid_histogram["content"] = invalid_histogram["content"][:2]
     metadata = json.loads(invalid_histogram["content"][1]["text"])
     metadata["histogram"]["r"][30] = -1
     invalid_histogram["content"][1]["text"] = json.dumps(metadata)
@@ -2677,7 +2704,10 @@ def test_special_whole_preview_validates_histogram_without_packing_scope(monkeyp
         _validate_png(invalid_histogram, 1, 1024, include_scope=False)
     assert "<1025I" not in packed_formats
 
-    result["content"].append({"type": "text", "text": module.WAVEFORM_PREFIX + base64.b64encode(bytes(module.WAVEFORM_BYTES)).decode("ascii")})
+    result["content"].extend([
+        {"type": "text", "text": module.WAVEFORM_PREFIX + base64.b64encode(bytes(module.WAVEFORM_BYTES)).decode("ascii")},
+        {"type": "text", "text": module.VECTORSCOPE_PREFIX + base64.b64encode(bytes(module.VECTORSCOPE_BYTES)).decode("ascii")},
+    ])
     with pytest.raises(LightCraftError, match="^lightcraft_invalid_preview$"):
         _validate_png(result, 1, 1024, include_scope=False)
 
@@ -2688,14 +2718,15 @@ def test_special_whole_preview_validates_histogram_without_packing_scope(monkeyp
 ])
 def test_overlay_whole_preview_requires_two_contents(metadata_key, metadata_value, argument):
     result = image_result()
-    waveform = result["content"].pop()
+    scopes = result["content"][2:]
+    result["content"] = result["content"][:2]
     text = result["content"][1]
     metadata = json.loads(text["text"])
     metadata[metadata_key] = metadata_value
     text["text"] = json.dumps(metadata)
     validated = _validate_png(result, 1, 1024, include_scope=False, **argument)
     assert validated[4] is None
-    result["content"].append(waveform)
+    result["content"].extend(scopes)
     with pytest.raises(LightCraftError, match="^lightcraft_invalid_preview$"):
         _validate_png(result, 1, 1024, include_scope=False, **argument)
 

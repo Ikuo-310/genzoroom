@@ -36,6 +36,9 @@ HISTOGRAM_BYTES = (4 * HISTOGRAM_BINS + 1) * 4
 WAVEFORM_PREFIX = "genzoroom-waveform-v2:"
 WAVEFORM_BASE64_CHARS = 87_384
 WAVEFORM_BYTES = 65_536
+VECTORSCOPE_PREFIX = "genzoroom-vectorscope-v1:"
+VECTORSCOPE_BASE64_CHARS = 352_264
+VECTORSCOPE_BYTES = 264_196
 MAX_PATCH_BYTES = 64 * 1024
 MAX_SETTINGS_BYTES = 256 * 1024
 MAX_EDITS = 256
@@ -88,6 +91,7 @@ class DevelopSnapshot:
 class PreviewScopeData:
     histogram: bytes = field(repr=False)
     waveform: bytes = field(repr=False)
+    vectorscope: bytes = field(repr=False)
 
 
 @dataclass(frozen=True)
@@ -581,7 +585,7 @@ def _validate_png_body(data, width, height, max_side):
 def _validate_png(result, photo_id, max_side, kind="after", before_fingerprint=None, geometry=None, quality=None, frame_only=False, point_color_range_index=None, sharpen_preview=None, include_scope=True):
     try:
         content = result["content"]
-        expected_content_count = 3 if include_scope else 2
+        expected_content_count = 4 if include_scope else 2
         if len(content) != expected_content_count or any(not isinstance(c, dict) for c in content):
             raise ValueError()
         images = [c for c in content if c.get("type") == "image"]
@@ -646,7 +650,18 @@ def _validate_png(result, photo_id, max_side, kind="after", before_fingerprint=N
             waveform_data = base64.b64decode(encoded_waveform, validate=True)
             if len(waveform_data) != WAVEFORM_BYTES:
                 raise ValueError()
-            scope_data = PreviewScopeData(histogram_data, waveform_data)
+            vectorscope_text = content[3].get("text")
+            if content[3].get("type") != "text" or not isinstance(vectorscope_text, str) or \
+                    not vectorscope_text.startswith(VECTORSCOPE_PREFIX):
+                raise ValueError()
+            encoded_vectorscope = vectorscope_text[len(VECTORSCOPE_PREFIX):]
+            if len(encoded_vectorscope) != VECTORSCOPE_BASE64_CHARS or not re.fullmatch(
+                    rf"[A-Za-z0-9+/]{{{VECTORSCOPE_BASE64_CHARS - 3}}}[AQgw]==", encoded_vectorscope):
+                raise ValueError()
+            vectorscope_data = base64.b64decode(encoded_vectorscope, validate=True)
+            if len(vectorscope_data) != VECTORSCOPE_BYTES:
+                raise ValueError()
+            scope_data = PreviewScopeData(histogram_data, waveform_data, vectorscope_data)
         if point_color_range_index is not None and (type(metadata['pointColorRangeIndex']) is not int
                 or metadata['pointColorRangeIndex'] != point_color_range_index):
             raise ValueError()
@@ -875,9 +890,11 @@ class LightCraftRawSession:
             raise LightCraftError('raw_unverified_artifact')
         if artifact.get("headlessResidentContract") != 1:
             raise LightCraftError("raw_unverified_artifact")
-        if artifact.get("histogramContract") != 1:
+        if type(artifact.get("histogramContract")) is not int or artifact["histogramContract"] != 1:
             raise LightCraftError("raw_unverified_artifact")
-        if artifact.get("waveformContract") != 2:
+        if type(artifact.get("waveformContract")) is not int or artifact["waveformContract"] != 2:
+            raise LightCraftError("raw_unverified_artifact")
+        if type(artifact.get("vectorscopeContract")) is not int or artifact["vectorscopeContract"] != 1:
             raise LightCraftError("raw_unverified_artifact")
         if self._desynchronized and not allow_desync:
             raise LightCraftError("raw_session_desynchronized")
