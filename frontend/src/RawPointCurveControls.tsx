@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { KeyboardEvent, MouseEvent, PointerEvent as ReactPointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { focusAdjustmentCategory, navigateAdjustments } from './adjustmentFocus';
-import { RAW_CURVE_CHANNELS, type RawCurveChannel, type RawCurvePoint, type RawCurveResetChannel } from './rawApi';
+import { RAW_CURVE_CHANNELS, type RawCurveChannel, type RawCurvePoint, type RawCurveResetChannel, type RawHistogram } from './rawApi';
 import { RawEyedropperIcon } from './RawEyedropperIcon';
 
 const channelLabels: Record<RawCurveChannel, string> = {
@@ -12,6 +12,7 @@ const channelLabels: Record<RawCurveChannel, string> = {
 const graphSize = 256;
 const graphInset = 12;
 const graphExtent = graphSize - graphInset * 2;
+const histogramChannels: Record<RawCurveChannel, 'r' | 'g' | 'b' | 'y'> = { master: 'y', red: 'r', green: 'g', blue: 'b' };
 const pointHitRadiusPx = 10;
 const minimumPointGapPx = 8;
 const identityPoints: RawCurvePoint[] = [{ x: 0, y: 0 }, { x: 1, y: 1 }];
@@ -41,6 +42,17 @@ function sameCurve(left: CurveDraft, right: CurveDraft) {
 
 function effectivePoints(points: RawCurvePoint[]) {
   return points.length ? points : identityPoints;
+}
+
+function histogramArea(bins: Uint32Array | undefined) {
+  if (!bins || bins.length !== 256) return null;
+  let maximum = 0;
+  for (const count of bins) maximum = Math.max(maximum, count);
+  if (maximum === 0) return null;
+  const bottom = graphSize - graphInset;
+  const points = Array.from(bins, (count, index) =>
+    `${graphInset + index / 255 * graphExtent},${bottom - count / maximum * graphExtent}`);
+  return `M${graphInset},${bottom} L${points.join(' L')} L${graphSize - graphInset},${bottom} Z`;
 }
 
 function pchipEndpoint(h0: number, h1: number, slope0: number, slope1: number) {
@@ -88,8 +100,9 @@ function smoothCurvePath(points: RawCurvePoint[]) {
 }
 
 export function RawPointCurveControls({ curve, channel: controlledChannel, onChannelChange, targetedActive = false, onToggleTargeted,
-  onDragStart, onDragChange, onDragCancel, onDragCommit, onPointEdit, onReset, editDisabled = false, syncKey }: {
+  onDragStart, onDragChange, onDragCancel, onDragCommit, onPointEdit, onReset, editDisabled = false, syncKey, histogram = null }: {
   curve: Record<RawCurveChannel, RawCurvePoint[]>;
+  histogram?: RawHistogram | null;
   channel?: RawCurveChannel; onChannelChange?: (channel: RawCurveChannel) => void;
   targetedActive?: boolean; onToggleTargeted?: () => void;
   onDragStart?: (channel: RawCurveChannel, before: RawCurvePoint[]) => void;
@@ -137,6 +150,8 @@ export function RawPointCurveControls({ curve, channel: controlledChannel, onCha
   useEffect(() => { if (editDisabled) setContextMenu(null); }, [editDisabled]);
 
   const points = draft[channel];
+  const histogramChannel = histogramChannels[channel];
+  const histogramPath = useMemo(() => histogramArea(histogram?.[histogramChannel]), [histogram, histogramChannel]);
   const visiblePoints = points.length ? points : identityPoints;
   const path = smoothCurvePath(points);
   const dragPoint = dragRef.current?.workingPoints[dragRef.current.index];
@@ -351,7 +366,9 @@ export function RawPointCurveControls({ curve, channel: controlledChannel, onCha
       onFocus={focusAdjustmentCategory} onKeyDown={handleGraphKeyDown} onClick={handleGraphClick}
       onContextMenu={event => openResetMenu(event, channel)}
       onPointerMove={handlePointerMove} onPointerUp={handlePointerUp} onPointerCancel={handlePointerCancel}>
-      <rect className="raw-curve-background" x={graphInset} y={graphInset} width={graphExtent} height={graphExtent} />
+      <rect className="raw-curve-background" x={graphInset} y={graphInset} width={graphExtent} height={graphExtent} fill="#000000" />
+      {histogramPath && <path className={`raw-curve-histogram raw-curve-histogram-${histogramChannel}`}
+        data-testid="raw-curve-histogram" data-channel={histogramChannel} pointerEvents="none" d={histogramPath} />}
       {[0.25, 0.5, 0.75].map(fraction => <g key={fraction} className="raw-curve-grid">
         <line x1={graphInset + fraction * graphExtent} y1={graphInset} x2={graphInset + fraction * graphExtent} y2={graphSize - graphInset} />
         <line x1={graphInset} y1={graphInset + fraction * graphExtent} x2={graphSize - graphInset} y2={graphInset + fraction * graphExtent} />

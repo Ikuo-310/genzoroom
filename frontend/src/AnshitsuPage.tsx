@@ -1202,7 +1202,7 @@ export function AnshitsuPage() {
             <p>{t(loadStatus === 'error' ? 'workspace.editStateLoadFailed' : 'workspace.editStateLoading')}</p>
             {loadStatus === 'error' && <button type="button" className="tool-button" onClick={retryLoad}>{t('workspace.retry')}</button>}
           </div> : !developmentEngine ? <p role="status">{t(developmentEngineLoading ? 'workspace.developmentPolicy.loading' : 'workspace.developmentPolicy.error')}</p>
-          : rawDocument?.crop.active ? <RawCropControls key={assetId} raw={rawDocument} disabled={workspaceKeyboardBlocked} /> : rawDocument ? <RawAdjustmentControls raw={{ ...rawDocument, changeControls: values => {
+          : rawDocument?.crop.active ? <RawCropControls key={assetId} raw={rawDocument} disabled={workspaceKeyboardBlocked} /> : rawDocument ? <RawAdjustmentControls curveHistogram={rawScopeData?.histogram ?? null} raw={{ ...rawDocument, changeControls: values => {
             if (!rawDocument.locked && !workspaceKeyboardBlocked) clearExclusionUndo();
             rawDocument.changeControls(values);
           } }} disabled={workspaceKeyboardBlocked} /> : <p>{usesLightcraft ? t('workspace.rawPreview.loading') : t('workspace.jpegOnly')}</p>}

@@ -4,9 +4,18 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import i18n from './i18n';
 import { RawPointCurveControls } from './RawPointCurveControls';
-import type { RawCurvePoint } from './rawApi';
+import type { RawCurvePoint, RawHistogram } from './rawApi';
 
 const emptyCurve = () => ({ master: [] as RawCurvePoint[], red: [] as RawCurvePoint[], green: [] as RawCurvePoint[], blue: [] as RawCurvePoint[] });
+function testHistogram(): RawHistogram {
+  const bins = () => new Uint32Array(256);
+  const histogram = { r: bins(), g: bins(), b: bins(), y: bins(), samples: 4 };
+  histogram.r[0] = 1; histogram.r[128] = 2;
+  histogram.g[0] = 2; histogram.g[255] = 1;
+  histogram.b[128] = 4;
+  histogram.y[0] = 3; histogram.y[255] = 1;
+  return histogram;
+}
 let host: HTMLDivElement, root: Root;
 
 function clickPoint(svg: SVGSVGElement, x: number, y: number) {
@@ -59,6 +68,52 @@ it('updates the displayed channel when RAW settings change', () => {
   const d = host.querySelector<SVGPathElement>('[data-testid="raw-curve-line"]')!.getAttribute('d')!;
   expect(d).toContain('M12,244');
   expect(d).toContain('244,12');
+});
+
+it('draws the selected channel histogram behind the grid, normalized to that channel maximum', () => {
+  const histogram = testHistogram();
+  const render = (channel: 'master' | 'red' | 'green' | 'blue') => act(() => root.render(
+    <RawPointCurveControls curve={emptyCurve()} channel={channel} histogram={histogram} />));
+  for (const [channel, expected] of [['master', 'y'], ['red', 'r'], ['green', 'g'], ['blue', 'b']] as const) {
+    render(channel);
+    const graph = host.querySelector<SVGSVGElement>('[data-testid="raw-curve-graph"]')!;
+    const background = graph.querySelector('.raw-curve-background')!;
+    const area = graph.querySelector<SVGPathElement>('[data-testid="raw-curve-histogram"]')!;
+    const firstGrid = graph.querySelector('.raw-curve-grid')!;
+    expect(background.getAttribute('fill')).toBe('#000000');
+    expect(area.dataset.channel).toBe(expected);
+    expect(area.getAttribute('pointer-events')).toBe('none');
+    expect([...graph.children].indexOf(area)).toBeLessThan([...graph.children].indexOf(firstGrid));
+    if (expected === 'r') {
+      expect(area.getAttribute('d')).toContain('M12,244 L12,128');
+      expect(area.getAttribute('d')).toContain('L244,244 Z');
+    }
+  }
+});
+
+it('updates the curve background with adopted histogram data and omits an unavailable or empty histogram', () => {
+  const curve = emptyCurve();
+  const render = (histogram: RawHistogram | null) => act(() => root.render(
+    <RawPointCurveControls curve={curve} channel="red" histogram={histogram} />));
+  render(testHistogram());
+  const graph = host.querySelector<SVGSVGElement>('[data-testid="raw-curve-graph"]')!;
+  const area = () => graph.querySelector<SVGPathElement>('[data-testid="raw-curve-histogram"]');
+  const firstPath = area()!.getAttribute('d');
+
+  const updated = testHistogram();
+  updated.r[0] = 2;
+  updated.r[128] = 0;
+  render(updated);
+  expect(area()!.getAttribute('d')).not.toBe(firstPath);
+  expect(area()!.getAttribute('d')).toContain('M12,244 L12,12');
+
+  const empty = testHistogram();
+  empty.r.fill(0);
+  render(empty);
+  expect(area()).toBeNull();
+  render(null);
+  expect(area()).toBeNull();
+  expect(graph.querySelector('[data-testid="raw-curve-line"]')).not.toBeNull();
 });
 
 it('keeps targeted mode active across controlled channel changes and leaves the curve graph editable', () => {

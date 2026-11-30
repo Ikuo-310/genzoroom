@@ -10,7 +10,8 @@ import { TINT_TRACK_GRADIENT, TEMPERATURE_TRACK_GRADIENT } from './WhiteBalanceA
 import { RawPointCurveControls } from './RawPointCurveControls';
 import { RawEyedropperIcon } from './RawEyedropperIcon';
 import { RAW_VIGNETTE_STYLES, type RawControlId, type RawCurvePoint, type RawHistoryControlId, type RawHistoryOperation,
-  type RawOpticsFlagId, type RawPointColor, type RawPointColorControlField, type RawToggleSectionId, type RawVignetteStyle } from './rawApi';
+  type RawHistogram, type RawOpticsFlagId, type RawPointColor, type RawPointColorControlField, type RawToggleSectionId,
+  type RawVignetteStyle } from './rawApi';
 import type { useRawDocument } from './useRawDocument';
 import { displayTemperature, displayTint, nativeTemperature } from './rawWhiteBalance';
 import { updateRawDevelopmentPanelUi, useAppSettings, type RawPanelCategory } from './appSettings';
@@ -94,7 +95,9 @@ const vignetteLabels: Partial<Record<RawControlId, string>> = {
   'vignette.roundness': 'vignetteRoundness', 'vignette.highlights': 'vignetteHighlights',
 };
 
-export function RawAdjustmentControls({ raw, disabled = false }: { raw: NonNullable<ReturnType<typeof useRawDocument>>; disabled?: boolean }) {
+export function RawAdjustmentControls({ raw, disabled = false, curveHistogram = null }: {
+  raw: NonNullable<ReturnType<typeof useRawDocument>>; disabled?: boolean; curveHistogram?: RawHistogram | null;
+}) {
   const { t } = useTranslation();
   const settings = raw.settings;
   const locked = disabled || !!raw.locked || !!raw.editError || raw.status !== 'ready';
@@ -332,7 +335,7 @@ export function RawAdjustmentControls({ raw, disabled = false }: { raw: NonNulla
       </div>}
       {category === 'effects' && <RawSubcategoryHeader name={t('workspace.rawPreview.basicEffects')}
         disabled={actionsLocked} onReset={() => operate({ kind: 'sectionReset', metadata: { section: 'effects' } })} />}
-        {category === 'curves' && <RawPointCurveControls key={raw.assetId} curve={{ ...settings.curve,
+        {category === 'curves' && <RawPointCurveControls key={raw.assetId} histogram={curveHistogram} curve={{ ...settings.curve,
           ...(raw.targetedCurvePoints?.channel ? { [raw.targetedCurvePoints.channel]: raw.targetedCurvePoints.points } : {}) }}
           channel={raw.curveChannel} onChannelChange={raw.setCurveChannel}
           targetedActive={raw.targetedCurveActive} onToggleTargeted={raw.toggleTargetedCurve}

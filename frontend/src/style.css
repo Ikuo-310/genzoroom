@@ -615,7 +615,12 @@ body.sidebar-resizing, body.sidebar-resizing * { cursor: col-resize !important; 
 .raw-curve-graph.is-dragging-endpoint { cursor: ns-resize; }
 .raw-curve-graph.is-dragging-interior { cursor: move; }
 .raw-curve-graph:focus-visible { outline: 2px solid #f2f2f2; outline-offset: 2px; }
-.raw-curve-background { fill: #202022; }
+.raw-curve-background { fill: #000000; }
+.raw-curve-histogram { pointer-events: none; }
+.raw-curve-histogram-y { fill: rgba(225, 225, 225, 0.38); }
+.raw-curve-histogram-r { fill: rgba(255, 76, 76, 0.38); }
+.raw-curve-histogram-g { fill: rgba(57, 214, 91, 0.38); }
+.raw-curve-histogram-b { fill: rgba(71, 140, 255, 0.38); }
 .raw-curve-grid line { stroke: #414145; stroke-width: 0.8; }
 .raw-curve-frame { fill: none; stroke: #65656a; stroke-width: 1; }
 .raw-curve-identity { stroke: #929297; stroke-width: 1; stroke-dasharray: 3 3; }
