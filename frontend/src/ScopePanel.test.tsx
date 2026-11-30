@@ -29,8 +29,8 @@ function denseHistogram(value = 10): Histogram {
 let host: HTMLDivElement;
 let root: Root;
 
-function render(data: Histogram | null, keyboardBlocked = false, view: 'histogram' | 'waveform' | 'parade' = 'histogram', waveform: Uint16Array | null = null) {
-  act(() => root.render(<ScopePanel histogram={data} waveform={waveform} view={view} keyboardBlocked={keyboardBlocked} />));
+function render(data: Histogram | null, keyboardBlocked = false, view: 'histogram' | 'waveform' | 'parade' | 'vectorscope' = 'histogram', waveform: Uint16Array | null = null, vectorscope: Uint32Array | null = null) {
+  act(() => root.render(<ScopePanel histogram={data} waveform={waveform} vectorscope={vectorscope} view={view} keyboardBlocked={keyboardBlocked} />));
 }
 
 function renderWithAdjustmentSlider(scopeFirst: boolean, onChange: (value: number) => void) {
@@ -57,6 +57,7 @@ function numpad(code: string, init: KeyboardEventInit = {}, target: EventTarget 
 
 beforeEach(async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} unobserve() {} });
   await i18n.changeLanguage('en');
   host = document.createElement('div');
   document.body.append(host);
@@ -422,5 +423,32 @@ describe('ScopePanel', () => {
     expect(scaleToggle().getAttribute('aria-pressed')).toBe('true');
     expect(button('G').getAttribute('aria-pressed')).toBe('false');
     expect(button('Y Only').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('keeps Vectorscope controls and MAG independent and leaves RGB Numpad keys untouched', () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => null);
+    const data = new Uint32Array(257 * 257);
+    data[128 * 257 + 128] = 1;
+    const histogramData = denseHistogram();
+    render(histogramData);
+    act(() => scaleToggle().click());
+    render(histogramData, false, 'vectorscope', null, data);
+    expect(host.querySelector('.vectorscope-graph')).not.toBeNull();
+    expect(host.querySelectorAll('.histogram-channel-button, .histogram-y-button')).toHaveLength(0);
+    expect(scaleToggle().getAttribute('aria-label')).toBe('Vectorscope scale');
+    expect(scaleToggle().textContent).toBe('Normal×5 MAG');
+    expect(scaleToggle().getAttribute('aria-pressed')).toBe('false');
+    for (const code of ['Numpad1', 'Numpad2', 'Numpad3', 'Numpad0']) {
+      expect(numpad(code).defaultPrevented).toBe(false);
+    }
+    expect(scaleToggle().getAttribute('aria-pressed')).toBe('false');
+    expect(numpad('NumpadDecimal').defaultPrevented).toBe(true);
+    expect(scaleToggle().getAttribute('aria-pressed')).toBe('true');
+    render(histogramData, false, 'waveform', new Uint16Array(128 * 64 * 4));
+    expect(scaleToggle().getAttribute('aria-pressed')).toBe('false');
+    numpad('NumpadDecimal');
+    expect(scaleToggle().getAttribute('aria-pressed')).toBe('true');
+    render(histogramData, false, 'vectorscope', null, data);
+    expect(scaleToggle().getAttribute('aria-pressed')).toBe('true');
   });
 });

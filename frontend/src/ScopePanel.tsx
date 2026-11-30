@@ -4,10 +4,11 @@ import type { Histogram } from './histogram';
 import { isNativeEditingTarget, matchesShortcut } from './editShortcuts';
 import { HistogramGraph } from './HistogramGraph';
 import { WaveformGraph } from './WaveformGraph';
+import { VectorscopeGraph } from './VectorscopeGraph';
 import { useShortcutDisplay } from './useShortcutDisplay';
 import type { ShortcutId } from './editShortcuts';
 
-type Props = { histogram: Histogram | null; waveform?: Uint16Array | null; view?: 'histogram' | 'waveform' | 'parade'; keyboardBlocked?: boolean };
+type Props = { histogram: Histogram | null; waveform?: Uint16Array | null; vectorscope?: Uint32Array | null; view?: 'histogram' | 'waveform' | 'parade' | 'vectorscope'; keyboardBlocked?: boolean };
 type Channel = 'r' | 'g' | 'b';
 type Channels = Record<Channel, boolean>;
 
@@ -16,7 +17,7 @@ function toggleChannel(current: Channels, channel: Channel): Channels {
   return { ...current, [channel]: !current[channel] };
 }
 
-export function ScopePanel({ histogram, waveform = null, view = 'histogram', keyboardBlocked = false }: Props) {
+export function ScopePanel({ histogram, waveform = null, vectorscope = null, view = 'histogram', keyboardBlocked = false }: Props) {
   const { t } = useTranslation();
   const shortcut = useShortcutDisplay();
   const channelShortcut: Record<Channel, ShortcutId> = { r: 'scopeRed', g: 'scopeGreen', b: 'scopeBlue' };
@@ -24,18 +25,20 @@ export function ScopePanel({ histogram, waveform = null, view = 'histogram', key
   const [yOnly, setYOnly] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [magnified, setMagnified] = useState(false);
+  const [vectorscopeMagnified, setVectorscopeMagnified] = useState(false);
   const isParade = view === 'parade';
-  const usesWaveformScale = view !== 'histogram';
-  const scale = usesWaveformScale ? magnified : expanded;
-  const scaleLabel = t(isParade ? 'workspace.rgbParadeScale' : usesWaveformScale ? 'workspace.waveformScale' : 'workspace.histogramScale');
+  const isVectorscope = view === 'vectorscope';
+  const usesWaveformScale = view === 'waveform' || isParade;
+  const scale = isVectorscope ? vectorscopeMagnified : usesWaveformScale ? magnified : expanded;
+  const scaleLabel = t(isVectorscope ? 'workspace.vectorscopeScale' : isParade ? 'workspace.rgbParadeScale' : usesWaveformScale ? 'workspace.waveformScale' : 'workspace.histogramScale');
   const normalLabel = t('workspace.histogramNormal');
-  const expandedLabel = t(usesWaveformScale ? 'workspace.waveformMagnified' : 'workspace.histogramExpanded');
+  const expandedLabel = t(usesWaveformScale || isVectorscope ? 'workspace.waveformMagnified' : 'workspace.histogramExpanded');
   const channelNames = { r: t('workspace.histogramRed'), g: t('workspace.histogramGreen'), b: t('workspace.histogramBlue') };
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      const channel = isParade ? null : matchesShortcut(event, 'scopeRed') ? 'r' : matchesShortcut(event, 'scopeGreen') ? 'g' : matchesShortcut(event, 'scopeBlue') ? 'b' : null;
-      const isYToggle = !isParade && matchesShortcut(event, 'scopeYOnly');
+      const channel = isParade || isVectorscope ? null : matchesShortcut(event, 'scopeRed') ? 'r' : matchesShortcut(event, 'scopeGreen') ? 'g' : matchesShortcut(event, 'scopeBlue') ? 'b' : null;
+      const isYToggle = !isParade && !isVectorscope && matchesShortcut(event, 'scopeYOnly');
       const isScaleToggle = matchesShortcut(event, 'scopeScale');
       if ((!channel && !isYToggle && !isScaleToggle) || event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey
         || event.metaKey || event.shiftKey || isNativeEditingTarget(event.target) || keyboardBlocked
@@ -43,7 +46,8 @@ export function ScopePanel({ histogram, waveform = null, view = 'histogram', key
       event.preventDefault();
       if (event.repeat) return;
       if (isScaleToggle) {
-        if (usesWaveformScale) setMagnified((current) => !current);
+        if (isVectorscope) setVectorscopeMagnified((current) => !current);
+        else if (usesWaveformScale) setMagnified((current) => !current);
         else setExpanded((current) => !current);
       }
       else if (isYToggle) setYOnly((current) => !current);
@@ -54,31 +58,33 @@ export function ScopePanel({ histogram, waveform = null, view = 'histogram', key
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [keyboardBlocked, yOnly, usesWaveformScale, isParade]);
+  }, [keyboardBlocked, yOnly, usesWaveformScale, isParade, isVectorscope]);
 
   return <div className="scope-panel">
     <div className="scope-panel-toolbar">
-      <div className="histogram-channel-controls" role="group" aria-label={isParade ? scaleLabel : t('workspace.histogramChannels')}>
+      <div className="histogram-channel-controls" role="group" aria-label={isParade || isVectorscope ? scaleLabel : t('workspace.histogramChannels')}>
         <button type="button" className="tool-button before-after-controls histogram-scale-toggle"
-          aria-label={scaleLabel} aria-description={t(scale ? (usesWaveformScale ? 'workspace.waveformMagnified' : 'workspace.histogramExpanded') : 'workspace.histogramNormal')}
+          aria-label={scaleLabel} aria-description={t(scale ? (usesWaveformScale || isVectorscope ? 'workspace.waveformMagnified' : 'workspace.histogramExpanded') : 'workspace.histogramNormal')}
           title={shortcut.title(scaleLabel, 'scopeScale')}
-          aria-pressed={scale} onClick={() => usesWaveformScale ? setMagnified((current) => !current) : setExpanded((current) => !current)}>
+          aria-pressed={scale} onClick={() => isVectorscope ? setVectorscopeMagnified((current) => !current) : usesWaveformScale ? setMagnified((current) => !current) : setExpanded((current) => !current)}>
           <span className={!scale ? 'active' : undefined}>{normalLabel}</span>
           <span className={scale ? 'active' : undefined}>{expandedLabel}</span>
         </button>
-        {!isParade && (['r', 'g', 'b'] as const).map((channel) => <button key={channel} type="button"
+        {!isParade && !isVectorscope && (['r', 'g', 'b'] as const).map((channel) => <button key={channel} type="button"
           className={`histogram-channel-button channel-${channel}${channels[channel] ? ' selected' : ''}`}
           aria-label={channelNames[channel]} aria-pressed={channels[channel]} disabled={yOnly}
           title={shortcut.title(channelNames[channel], channelShortcut[channel])}
           onClick={() => setChannels((current) => toggleChannel(current, channel))}>
           {channel.toUpperCase()}
         </button>)}
-        {!isParade && <button type="button" className={`histogram-y-button${yOnly ? ' selected' : ''}`} aria-pressed={yOnly}
+        {!isParade && !isVectorscope && <button type="button" className={`histogram-y-button${yOnly ? ' selected' : ''}`} aria-pressed={yOnly}
           title={shortcut.title(t('workspace.yOnly'), 'scopeYOnly')}
           onClick={() => setYOnly((current) => !current)}>{t('workspace.yOnly')}</button>}
       </div>
     </div>
-    {usesWaveformScale
+    {isVectorscope
+      ? <VectorscopeGraph vectorscope={vectorscope} magnified={vectorscopeMagnified} label={t('workspace.vectorscopeGraph')} />
+      : usesWaveformScale
       ? <WaveformGraph waveform={waveform} channels={channels} yOnly={yOnly} magnified={magnified}
         label={t(isParade ? 'workspace.rgbParadeGraph' : 'workspace.waveformGraph')} mode={isParade ? 'parade' : 'waveform'} />
       : <HistogramGraph histogram={histogram} channels={channels} yOnly={yOnly} expanded={expanded} />}

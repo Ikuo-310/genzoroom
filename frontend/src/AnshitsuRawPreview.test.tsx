@@ -156,7 +156,7 @@ it('offers RGB Parade on LightCraft without new previews and falls back to Histo
     scopeData: { histogram: { r, g, b, y, samples: 1 }, waveform, vectorscope } });
   await mount();
   const select = host.querySelector<HTMLSelectElement>('.scope-type-select')!;
-  expect([...select.options].map(option => option.value)).toEqual(['histogram', 'waveform', 'parade']);
+  expect([...select.options].map(option => option.value)).toEqual(['histogram', 'waveform', 'parade', 'vectorscope']);
   const previewCalls = vi.mocked(rawApi.rawPreview).mock.calls.length;
   act(() => { select.value = 'waveform'; select.dispatchEvent(new Event('change', { bubbles: true })); });
   await flush();
@@ -167,6 +167,10 @@ it('offers RGB Parade on LightCraft without new previews and falls back to Histo
   await flush();
   expect(host.querySelector('.waveform-graph')?.getAttribute('aria-label')).toContain('RGB Parade');
   expect(vi.mocked(rawApi.rawPreview)).toHaveBeenCalledTimes(previewCalls);
+  act(() => { select.value = 'vectorscope'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  await flush();
+  expect(host.querySelector('.vectorscope-graph')?.getAttribute('aria-label')).toContain('Vectorscope');
+  expect(vi.mocked(rawApi.rawPreview)).toHaveBeenCalledTimes(previewCalls);
 
   developmentPolicy.engine = 'jpeg';
   act(() => host.querySelectorAll<HTMLButtonElement>('.filmstrip-item')[1].click());
@@ -175,6 +179,7 @@ it('offers RGB Parade on LightCraft without new previews and falls back to Histo
   expect(jpegSelect.value).toBe('histogram');
   expect([...jpegSelect.options].map(option => option.value)).toEqual(['histogram']);
   expect(host.querySelector('.waveform-graph')).toBeNull();
+  expect(host.querySelector('.vectorscope-graph')).toBeNull();
   context.mockRestore();
 });
 
