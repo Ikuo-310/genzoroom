@@ -1,6 +1,6 @@
 # P3-0 Vectorscope統合の事前調査と実装計画
 
-2026-11-30。Windows Desktop版GenzoRoomのP3-0調査段階の計画文書。具体的な実装仕様は未確定。仕様決定後に本書を更新し、P3の実装計画と各工程の判断根拠にする。
+2026-11-30。Windows Desktop版GenzoRoomのP3-0調査記録とP3-0Aで確定した仕様をまとめた計画文書。第2・3・8節は固定ソースから確認した事実、第4〜7節と第9節はGenzoRoomへの適用候補および確定仕様を記録する。描画の発光強度と補間の細部は実機確認後に調整する。
 
 ## 1. 調査対象と参照commit
 
@@ -62,11 +62,11 @@ by = clamp(32 - step(cr), 0, 64)
 | Region | `render_region_preview` → `ui.region` は別分岐（`tools.rs:762`、`headless.rs:450`付近）。タイルを集計しない。 |
 | Native JPEG、公開 `render_photo`、Screenshot、Remote GUI、Export | JPEGとRemote GUIはheadless PNG条件の外。公開 `render_photo` は内部フラグがfalse。Screenshotは別の呼び出しから `image_result` を使い、Exportは `app.export`。汎用 `image_result` やレンダー共通処理へ集計を入れないことで波及を避けられる。 |
 
-## 4. Native集計方式の比較と推奨候補
+## 4. Native集計方式の比較と確定仕様
 
 ### 4.1 色差と格子
 
-**推奨候補。** 表示sRGB8を0〜1のFull Rangeの `R',G',B'` として、BT.709係数の色差軸に投影する。sRGBとBT.709の原色・白色点の整合、今後ガイドも同じ式で置けること、+Cb右／+Cr上というビデオ機器で見慣れた方位が理由。表示sRGBの伝達特性を維持するので、BT.709映像信号そのものの測定値とは区別する。BT.601系も同じパイプラインで成立し、ChromaForgeやSD系の見え方に合わせる場合の比較候補。線形RGB／知覚色空間では別の指標になり、VE用途の最初の候補としては優先度が低い。Limited Rangeは放送信号の符号化で、8-bitのYを16〜235、色差を128中心で16〜240に置く。Full Range sRGB画素にそのコード値処理を加える必要はなく、一様な色差の倍率は画面スケールで表現できる。 [BT.709-6 §3](https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.709-6-201506-I%21%21PDF-E.pdf)・[BT.601-7 §2.5](https://www.itu.int/dms_pubrec/itu-r/rec/bt/r-rec-bt.601-7-201103-i%21%21pdf-e.pdf)
+**確定仕様。** LightCraft生成済みの表示用sRGB RGBA8をFull Rangeの `R',G',B'` として、BT.709係数で色差軸へ投影する。sRGB画素をRec.709へ変換する工程は加えない。+Cbを右、+Crを上、無彩色を中央に置き、正規化係数は0.625とする。BT.601系、Limited Range、線形RGB、知覚色空間は採用しない。 [BT.709-6 §3](https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.709-6-201506-I%21%21PDF-E.pdf)
 
 ```text
 Y' = 0.2126 R' + 0.7152 G' + 0.0722 B'
@@ -77,25 +77,26 @@ bx = clamp(mid + round(mid*u), 0, N-1)
 by = clamp(mid - round(mid*v), 0, N-1)
 ```
 
-`0.625` は円内にRGB立方体の全頂点を収める表示上の候補値。最遠はG/Mで半径約0.953、半径1はグリッド基準。奇数格子では `mid=(N-1)/2`。最近傍の丸め規則を固定し、固定小数点演算で実装する場合も無彩色・補色対称と中心を維持する。8-bit入力の量子化や整数化の境界は小さな合成fixtureで固定できる。
+色差式は確定した。係数0.625で正規化した座標を257×257格子へ最近傍で量子化し、座標を格子範囲に収める。 `mid=(N-1)/2=128`。丸め規則と8-bit境界値はNative単体fixtureで固定する。sRGB RGB立方体は円形plot内に収まり、格子外周は表示基準として扱う。
 
 | 格子／密度候補 | 比較 |
 | --- | --- |
 | 65×65 u32 | 16,900 bytes。中央1セルを厳密に取れる。小型表示には軽量。中心周辺の色差やMAG時にセルが目立ちやすい。 |
-| 128×128 u16／u32 | 32,768／65,536 bytes。偶数なので原点をセル境界とするか、片方の中央セルを選び非対称を許容するか決める必要がある。 |
-| 129×129 u32 | **第一候補。** 66,564 bytes。128に近い解像度で原点を中央1セルに置ける。色差・ガイド間のずれと描画負担のバランスを取りやすい。 |
-| 256×256 u16／u32 | 131,072／262,144 bytes。高倍率のセル分離に有利だが、集計配列、密度画像、転送量が増える。偶数原点の扱いも必要。 |
+| 128×128 u16／u32 | 32,768／65,536 bytes。偶数なので原点がセル境界になる。u16は密度上限が不足する。 |
+| 129×129 u32 | 66,564 bytes。奇数格子で中央原点を取れ、解像度は128に近い。 |
+| 256×256 u16／u32 | 131,072／262,144 bytes。高倍率時にセル分離しやすいが、偶数格子で原点がセル境界となり、u16は密度上限が不足する。 |
+| 257×257 u32 | **確定仕様。** 264,196 bytes。奇数格子で中央セルを持ち、×5 MAG時の表示解像度を考慮して採用。 |
 
-**推奨候補。** 1画素を1セルへ加える行優先u32密度を採用候補とする。100万画素すべてが同じ無彩色binに入るため、u16飽和は通常の実画像でも強度分布を変え得る。u32なら上限内で飽和しない。 `saturating_add` は値を破壊しない実装候補だが、追加の飽和・圧縮契約は不要。Waveformと同じ整数サンプリング・alpha方針を使う。単色は密度のみ、擬似色も色差座標から逆変換したパレットで足りる。セルの実際の平均色を求めるときだけ追加情報が必要で、u32 count＋RGB各u32 sumの素直な例は1セル16 bytes。色差と平均Y'を使う方式は保持成分を減らせるが、実画素のRGB平均との違いと量子化を別に規定する必要がある。
+**確定仕様。** 既存Waveformと同一の画素サンプリングループにVectorscope bin加算を追加する。Waveformのサンプリング規則、最大1,000,000サンプル、既存の集計結果、狭幅画像の列展開を維持する。Vectorscopeは257×257、行優先、左上起点、u32 little-endianの密度だけを保持する。alphaと画素色の追加集計は行わない。1セルに最大1,000,000サンプルが集まってもu32内に収まる。
 
 ### 4.2 画像走査とメモリ
 
 | 選択肢 | 実装境界と比較 |
 | --- | --- |
-| 同一ループで集計 | **第一候補。** `waveform.rs` の座標生成・`image.get` を一か所で使い、Vectorscopeのbin加算を1回追加。既存のRGBY加算順と狭幅の列展開を維持する。 `waveform.rs` のループの入口と `headless.rs` の呼び出し、Vectorscopeの集計／packが主な変更。Waveform単独テスト用の既存入口は薄く再利用できる。 |
-| 既存走査はそのまま、Vectorscopeを別関数 | 同じ `&img` を借りるため画像コピーはなく、Waveform側は座標規則を共有する程度で済む。各Previewで最大100万の画素参照がもう一巡する。既存ループの保全をレビューで優先する場合の候補。 |
+| 同一ループで集計 | **採用。** `waveform.rs` の座標生成・`image.get` と同じサンプルから密度を加算する。既存のRGBY加算順と狭幅の列展開は維持する。 |
+| 既存走査はそのまま、Vectorscopeを別関数 | 同じ `&img` を借りるため画像コピーはないが、各Previewで最大100万の画素参照がもう一巡する。採用しない。 |
 
-設計上、どちらでも元画像の追加レンダー、再デコード、フルサイズコピーは不要。同一ループ案でもWaveform binaryは旧処理と同じ値を維持できると推定する。後続で狭幅、縦長、サンプル上限、RGBY全セルのバイト一致を検証する。129×129 u32の場合、集計値66,564 bytes、固定LE packを別バッファにする場合はさらに66,564 bytes、Base64本文88,752 bytes。Waveformの集計値とpackは各65,536 bytes。画像寸法で拡大する新規バッファは発生しない。固定配列を同時に保持する際は大きな値のスタックコピーを避け、packの生存期間をエンコードに限定する。CPU／GPUの現像内部、StageCache、元画像管理は既存経路に委ねる。
+元画像の追加レンダー、再デコード、画像全体のコピー、Scope専用通信は追加しない。既存Waveformの結果を維持し、回帰テストでRGBY全セルを照合する。集計配列とLE packは各264,196 bytes。CPU／GPUの現像内部、StageCache、元画像管理には介入しない。性能上の問題がないことを実測済みとは扱わず、通常実機確認で操作追従性を判断する。専用性能ベンチマークは実施しない。
 
 ## 5. Native／Backend転送契約の変更候補とデータ量
 
@@ -103,13 +104,13 @@ by = clamp(mid - round(mid*v), 0, N-1)
 
 **現行ソース。** 通常WholeのNative MCP contentは順にPNG image、Histogramを含むJSON metadata text、`genzoroom-waveform-v2:` に続く標準Base64 text。HistogramはBackendでRGB/Y各256 bin＋samplesのu32 LE 4,100 bytesになる。Waveformはu16 LE 65,536 bytes（87,384 Base64文字）。HTTPの現行MIMEは `application/vnd.genzoroom.raw-preview-v2`、通常bodyは `PNG | Histogram | Waveform`、固定末尾69,636 bytes。特殊Wholeは同じMIMEでPNGのみ。Regionは別ルートの `image/png` と専用契約を使う。 [Native patch](../../../native/lightcraft/patches/0001-v0.20.0-whole-frame.patch#L1636)・[Backend検証](../../../backend/lightcraft_raw.py#L581)・[HTTP応答](../../../backend/windows_raw_api.py#L1285)
 
-**推奨候補。** 独立した `vectorscopeContract: 1`、`render_preview._meta["genzoroom.vectorscopeContract"]=1` と第4 MCP content `{"type":"text","text":"genzoroom-vectorscope-v1:<Base64>"}`。格子の寸法・座標・LE型・順序はこの版で固定し、行優先かつ左上が最初とする。Histogram 1とWaveform 2の各payloadは既存形式を使う。通常Wholeは4 content必須。Backendの `_validate_png` で従来の画像・identity・metadata・Histogram・Waveform検証に加え、Vectorscopeの位置、type、接頭辞、固定文字長、ASCII標準Base64のpaddingと未使用bits、厳格復号と固定バイト長を確認する。129×129 u32は3で割り切れるのでpaddingなし。破損や欠落は既存のPreview失敗経路を使用する。特殊Wholeは従来の2 contentを要求し、追加contentが来れば拒否する。Regionは既存経路を通り、旧版fallbackは設けない。
+**確定仕様。** `vectorscopeContract: 1` と `render_preview._meta["genzoroom.vectorscopeContract"]=1` を追加する。第4 MCP contentは `{"type":"text","text":"genzoroom-vectorscope-v1:<Base64>"}`。密度は257×257 u32、row-major、左上起点、little-endian。通常Wholeは4 content。Backendは既存の画像・identity・metadata・Histogram・Waveform検証に加え、Vectorscopeの位置、型、prefix、長さ、厳格Base64復号と固定byte数を検証する。264,196 bytesのBase64は352,264文字で、末尾に `==` の2文字paddingを持つ。特殊Wholeは既存2 content、Vectorscopeなし。旧契約fallbackは設けない。
 
-**推奨候補。** Windows WholeのMIMEを `application/vnd.genzoroom.raw-preview-v3` とし、通常bodyを `PNG | Histogram | Waveform | Vectorscope` にする。 `X-Raw-Png-Bytes=n` を境界とし、Vectorscopeは `[n+69636,n+69636+V)`。通常総長は `n+69636+V`、特殊はv3の同一MIMEで総長 `n`。既存モードの要求／応答照合で特殊を判定する。Nativeは既存Waveformと同様に内部フィールドを取り出してからcontentへ移し、JSON metadataへのBase64混入や別の文字列クローンを避ける。Backendは `PreviewScopeData` へ復号結果を保持し、HTTPは既存 `_ImageResponse` と `_hold_image_response` のlease／timeoutを使って `bytes.join` 一回で組み立てる。PNG相当の結合コピーはここで生じるため、追加の中間結合・Base64化を避ける。特殊WholeはPNG bytesをそのまま送る。
+**確定仕様。** HTTP MIMEは `application/vnd.genzoroom.raw-preview-v3`。 `X-Raw-Png-Bytes=n` を維持し、通常bodyは `PNG | Histogram | Waveform | Vectorscope`。Vectorscope位置は `[n+69636,n+333832)`。通常末尾の全Scopeは333,832 bytes、最大bodyは17,825,792 + 333,832 = **18,159,624 bytes**。特殊Wholeは同じMIMEでPNGのみ。MCP側は既存Whole 24 MiB制限を維持する。
 
 ### 5.2 容量比較
 
-`V=N²×セルbytes`、追加Base64本文は `4×ceil(V/3)`。PNG上限17 MiB（17,825,792 bytes）のBase64本文は23,767,724文字。現行Waveformと合わせたMCPのBase64本文だけで23,855,108文字。表の「MCP本文計」はPNG最大時の全Base64本文の合算で、接頭辞・metadata・JSON包絡と改行を除く。「余裕」は24 MiB（25,165,824 bytes）との差。HTTPではBase64を展開したbinaryのまま送る。波形等を含む現行HTTP上限は17,895,428 bytes、特殊Wholeは17,825,792 bytes。
+`V=N²×セルbytes`、Base64文字数は `4×ceil(V/3)`。V=264,196 bytesは352,264文字でpadding `==`。PNG上限17 MiB（17,825,792 bytes）のBase64は23,767,724文字。Waveformは87,384文字、Vectorscopeは352,264文字。合計Base64本文は**24,207,372 bytes**相当。24 MiB（25,165,824 bytes）までの残りは**958,452 bytes**で、接頭辞、JSON包絡、metadata、MCP framing等に使う。包絡込みでの境界確認前の見積もりであり、build probeで余裕を検証する。
 
 | 候補 | V binary bytes | 追加Base64文字 | HTTP Scope bytes | 最大HTTP body bytes | 最大MCP本文計 bytes | 24 MiBまでの余裕 bytes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -119,9 +120,10 @@ by = clamp(mid - round(mid*v), 0, N-1)
 | 129×129 u32 | 66,564 | 88,752 | 136,200 | 17,961,992 | 23,943,860 | 1,221,964 |
 | 256×256 u16 | 131,072 | 174,764 | 200,708 | 18,026,500 | 24,029,872 | 1,135,952 |
 | 256×256 u32 | 262,144 | 349,528 | 331,780 | 18,157,572 | 24,204,636 | 961,188 |
+| 257×257 u32 **採用** | **264,196** | **352,264（`==`）** | **333,832** | **18,159,624** | **24,207,372** | **958,452** |
 | 256×256 u32 count＋RGB各u32 sum | 1,048,576 | 1,398,104 | 1,118,212 | 18,944,004 | 25,253,212 | -87,388 |
 
-**比較結果。** 密度のみの候補は、現行の16 KiB metadata上限、JSON文字列のescape、接頭辞と既存の小さい包絡分を含めても24 MiBに収まる見積もり。129×129 u32のScope末尾は136,200 bytes、PNG込みの最大展開済みbinaryは17,961,992 bytes。実MCP行は表の値に包絡等が加わるので、実装後の上限fixtureで確認する。256×256のRGB sum例は本文だけで24 MiBを超える。単色・擬似色で同じ密度形式を使えばこの追加コストを避けられる。 `lightcraft_mcp.py`（8–11、72–129、203行）と `lightcraft_runtime.py`（377行）のWhole 24 MiB／Region 13 MiB／その他1 MiBの行上限および子プロセスreader上限、BackendとFrontendのPNG 17 MiBを維持する案とする。HTTPの `Content-Length` と `readBounded` の上限は新しい固定尾長で算出し、PNG自体の上限とは独立にする。ネイティブprobeの個別行上限と、複数応答を集めるprobeのstdout上限・fixtureサイズは変更時に確認する。 [MCP境界](../../../backend/lightcraft_mcp.py#L72)・[PNGとmetadata上限](../../../backend/lightcraft_raw.py#L31)・[Frontend上限](../../../frontend/src/rawApi.ts#L914)
+**比較結果。** 最大MCP本文のBase64部分は24,207,372 bytes。現行24 MiBまで958,452 bytesが残るため、接頭辞・JSON包絡・metadata等を含めても収容可能と見込むが、実際のbuild probeで全行長とstdout上限を確認する。HTTP最大bodyは18,159,624 bytes。現行PNG上限17 MiBを維持し、HTTP body上限とContent-Length検証だけ固定末尾を加味する。MCP Whole 24 MiB／Region 13 MiB／その他1 MiBとruntime reader上限24 MiBは据え置く。metadata 16 KiB、JSON escape、probe応答／stdout上限への影響は後続artifact probeで確認する。 [MCP境界](../../../backend/lightcraft_mcp.py#L72)・[PNGとmetadata上限](../../../backend/lightcraft_raw.py#L31)・[Frontend上限](../../../frontend/src/rawApi.ts#L914)
 
 ### 5.3 Artifact契約の依存関係
 
@@ -150,21 +152,21 @@ by = clamp(mid - round(mid*v), 0, N-1)
 | Crop／Sharpen／Point Color範囲 | Native v3特殊は `null`。採用時に同一文書／After側を確認した既存の通常Scopeを保持（同:143、471–502、818–831）。 |
 | 写真・workspace切替 | 既存のidentityと失効処理による。旧応答が到着しても採用条件を越えず、別文書のScopeを引き継がない。 |
 
-**推奨候補。** `RawPreviewScopes` に必須の `vectorscope: Uint32Array` を加える。 `rawApi.ts:914–948` の固定長・MIMEを更新し、既存 `ArrayBuffer` の末尾だけを `DataView.getUint32(..., true)` で読む。可変PNG長により開始位置は4-byte alignmentを保証できないため、直接のu32 viewではなく固定長配列へ読み出す。PNG Blobには既存の `subarray` を使い、Scopeは大きい受信bufferを保持しない。 `useRawDocument.ts` の共有型とfixtureを追随させ、既存の採用や同期制御を流用する。 `AnshitsuPage.tsx:1139–1154` でモード選択とpropを増やす。ポイントカーブ背景は従来どおり同じ `rawScopeData.histogram` を読む。新たな同期状態、Scope専用fetch、画像再分析は不要と見込む。
+**確定仕様。** `RawPreviewScopes` に必須の `vectorscope: Uint32Array` を加える。 `rawApi.ts:914–948` のMIMEと総長検証をv3へ更新し、非整列offsetからlittle-endian値を読む。画像、Histogram、Waveform、Vectorscopeを同一Preview結果として採用し、既存のBefore／After、Region Whole Surface、interaction Draft、cancel baseline、特殊Whole Scope保持、workspace／写真失効を再利用する。専用通信、独立状態・cache、画像再分析は追加しない。ポイントカーブ背景Histogramは既存経路を保つ。
 
 ### 6.2 Canvas2D描画
 
 **現行ソース。** `WaveformGraph.tsx`（17–93、94–216行）は密度生成、表示座標更新、`ResizeObserver`／DPRに応じた描画を分け、MAGで密度画像を再利用する。128×64画像を線形補間し、黒plotに対して波形を `lighter` 合成する。Waveformの列サンプル数補正は横座標が画像列に対応するための処理。 `HistogramGraph.tsx`（10–48行）は表示上限・RGB/Yの独自の処理を持つ。 `style.css:327–355,784–787` と `ScopeResizeHandle.tsx` が可変Scope領域、compactレイアウトを支える。 [WaveformGraph.tsx](../../../frontend/src/WaveformGraph.tsx#L94)・[HistogramGraph.tsx](../../../frontend/src/HistogramGraph.tsx#L10)・[style.css](../../../frontend/src/style.css#L327)
 
-**推奨候補。** 専用 `VectorscopeGraph` を小さく追加する。入力更新時だけ非ゼロbinの98 percentileを求め、初期候補は対数正規化と控えめな最低強度、空binは透明。色差格子なので列補正は不要。固定単色または同じbinから引いた色パレットをImageDataにし、小さなCanvasを表示Canvasに描く。ResizeObserver／DPRとソース画像・表示変換を分ける既存パターンを使う。黒背景に中央の正方形plotを最短辺で確保し、円を歪ませず描画する。奇数格子でbinの中心間を正規化したため、画像矩形の半セル分を調整して `(mid,mid)` の画素中心と描画原点を合わせる。Normal／MAG・リサイズはガイド、クリップ、表示座標だけを更新し、受信データを使い回す。補間は線形を第一候補とし、MAGでbinの見え方はユーザー実機で確認する。既存CanvasやSVGコンポーネントの全面的な共通化やGPU描画基盤は初期実装に含めない。
+**確定仕様。** 専用 `VectorscopeGraph` とCanvas2Dを追加し、密度画像生成をscope data更新時に分離する。黒背景、正方形plot、奇数格子の中央pixel mapping、線形補間を初期実装とする。ResizeObserver／DPRの既存手法を使う。MAG／resizeは密度再集計、再通信、密度画像再生成をせず、既存データと密度画像を使って表示座標・clipを更新する。大規模な共通描画基盤やGPU rendererは導入しない。
 
-## 7. UI・操作仕様の候補
+## 7. UI・操作仕様
 
 **現行ソース。** スコープ種別は `AnshitsuPage.tsx:161` のページ状態で、WindowsのLightCraft対象にWaveform／Paradeを表示する。 `ScopePanel.tsx:19–83` のRGB／Y Only、Histogram Expanded、Waveform／Parade ×5 MAGはコンポーネント状態。保存済みなのは `scopeSizing.ts` による既存高さ設定。表示やショートカットのラベルは `frontend/src/locales/ja.json`／`en.json` と `useShortcutDisplay` → `shortcutDisplay.ts::formatShortcut` を使う。 `editShortcuts.ts:64–68` のRGB／Y Only／scaleはScopePanelで解釈する。 [ScopePanel.tsx](../../../frontend/src/ScopePanel.tsx#L19)・[ショートカット定義](../../../frontend/src/editShortcuts.ts#L64)・[表示整形](../../../frontend/src/shortcutDisplay.ts#L19)・[高さ設定](../../../frontend/src/scopeSizing.ts#L9)
 
-**映像用機器・ソフトの参照。** 75%／100%のカラー・バーに合わせたターゲット／ゲイン、中心十字、狙う色相のガイドは既存の映像スコープに見られる。ターゲットの許容箱は機器仕様に定義されることがあり、写真Scopeの目印とは役割が異なる。スキントーン表示は赤と黄の間の色相の目安。機器・製品の操作例として参照し、ChromaForgeの固定123°と75%ターゲット、GenzoRoomで検討する色差係数・倍率を区別する。 [Tektronixの75%／100%設定](https://www.tek.com/tw/support/faqs/why-are-my-color-bars-not-hitting-vectorscope-targets)・[ターゲット寸法](https://www.tek.com/en/support/faqs/how-are-the-dimensions-of-the-vectorscope-targets-defined)・[Final Cut Proのガイド](https://support.apple.com/en-qa/guide/final-cut-pro/ver761c9f95/mac)
+**映像用機器・ソフトの参照。** 75%／100%のカラー・バーに合わせたターゲット／ゲイン、中心十字、狙う色相のガイドは既存の映像スコープに見られる。ターゲットの許容箱は機器仕様に定義されることがあり、写真Scopeの目印とは役割が異なる。スキントーン表示は赤と黄の間の色相の目安。機器・製品の操作例として参照する。GenzoRoomではBT.709色差係数と固定123°、75%ターゲットを採用する。 [Tektronixの75%／100%設定](https://www.tek.com/tw/support/faqs/why-are-my-color-bars-not-hitting-vectorscope-targets)・[ターゲット寸法](https://www.tek.com/en/support/faqs/how-are-the-dimensions-of-the-vectorscope-targets-defined)・[Final Cut Proのガイド](https://support.apple.com/en-qa/guide/final-cut-pro/ver761c9f95/mac)
 
-**推奨候補。** DesktopのScopeドロップダウンに「ベクトルスコープ／Vectorscope」を追加し、黒背景、円形グリッド、中心十字、6色のラベル付きターゲット、単色密度を基本にする。ガイドは密度と同じ投影式を使う。下表は§4.1の候補式による座標で、75%はFull Rangeの純色を0.75倍したときの色差座標。グリッドの半径75%とは別。100%ターゲットを同時に描くと小さいplotでは混雑するため、75%単独または75/100選択を比較する。箱を置く場合は位置の目印としてサイズを規定する。
+**確定仕様。** ScopeドロップダウンにVectorscopeを追加する。plotは黒背景の正方形で、円形グリッドのアスペクト比を保つ。グリーン単色の密度、25／50／75／100%同心円、中心軸、75%のR／G／B／C／M／Yターゲット、スキントーン線を描く。ガイドとターゲットはグレー。密度・円・軸・線・ターゲットは加算合成で重ね、文字ラベルは通常合成する。背景は加算しない。ターゲットは密度と同じBT.709色差式を使い、測定器の許容誤差判定機能は持たない。
 
 | ターゲット | 100% (u, v) | 75% (u, v) |
 | --- | --- | --- |
@@ -175,11 +177,13 @@ by = clamp(mid - round(mid*v), 0, N-1)
 | M | (0.6167, 0.7266) | (0.4625, 0.5450) |
 | Y | (-0.8000, 0.0734) | (-0.6000, 0.0550) |
 
-**適用候補。** スキントーン線は赤〜黄間の半直線。始点は原点。123°を見た目の初期候補とする案と、合意した表示sRGBの参照色 `RGBref` を同じ式で変換し `atan2(v,u)` で決める案を比較する。異なる係数間で固定角が同じ色相を表す保証はないため、採用時に根拠と向きを記録する。色相の刻みと補助同心円は、表示面積と視認性に応じて決める。
+**確定仕様。** スキントーン線はBT.709系色差座標の原点から、+Cb軸を0°とした反時計回り123°の半直線とする。Normal／×5 MAGで方向を維持する。この角度は表示上のガイドでありBT.709規格が規定する値ではない。
 
-**適用候補。** Normal／MAGを設ける場合はVectorscope専用状態で、例えば×2と既存Waveformに馴染む×5を比較する。拡大は中心に対する相似変換。密度とデータ座標を持つターゲット・補助目盛を同じ倍率で変換し、視野外はクリップする。パネル外周はビューポート枠、中心軸とスキントーン線は向きを保ち、見える範囲で描く。固定外周へターゲットを置き直すと、分布と基準の対応が変わる。彩度の低い領域の観察で6ターゲットが枠外になることは、倍率と表示ルールの判断材料。
+**確定仕様。** Normal／×5 MAGは原点を中心とする5倍相似変換。密度とデータ座標を持つガイド・ターゲットを同じ倍率で変換し、視野外をclipする。外周はビューポート枠として維持し、中心軸とスキントーン線の方向を保つ。
 
-**適用候補。** Vectorscopeでは既存RGB成分ボタンとY Onlyを出さず、そのモードで該当キーを捕捉しない。擬似色／単色を設ける場合は独自ラベルで切り替える。mode・MAG・ガイドは初期は既存ページ／コンポーネント内で保持し、跨セッション保存は必要性を確認する。Recipe／Historyには入れない。初期候補は新規キーなし。既存 `scopeScale` をVectorscope MAGにも使う場合は明示的に分岐し、登録済みNumpadキー、共通の表示整形、IME／repeat／編集対象／ダイアログ等のguardを利用する。新規割当が必要なら共有registryとショートカット一覧で衝突を確認する。DockerのJPEG編集には選択肢を追加しない。
+**確定仕様。** 描画はCanvas2Dを使用し、密度画像生成と表示座標変更を分ける。密度は非ゼロbinの98 percentileを基準にLog正規化し、非ゼロbinに最低発光強度を与え、空binを透明にする。補間は線形を初期候補とし、発光強度と見え方は実機確認後に調整可能。Linear／Log切替、擬似色、白／緑切替、100%カラーターゲット、75／100切替、I/Qライン、スキントーン表示切替や角度調整は加えない。
+
+VectorscopeのMAG状態はWaveform／RGB Paradeから独立する。既存NumPad Decimalのscale切替を共有する。RGB個別表示／Y Only操作を隠し、Vectorscope選択中はNumPad 1／2／3／0を処理・消費しない。shortcutBindingsと既存match/display helperを使い、新規キーは追加しない。表示設定は既存Scopeと同じ保持方針で管理し、Recipe／Historyには保存しない。Docker JPEG版は対象外。
 
 ## 8. ライセンスとコード由来
 
@@ -189,29 +193,33 @@ by = clamp(mid - round(mid*v), 0, N-1)
 | LightCraft | `192ff72923c39e6623f2c7ff67ab3a119deb8071` のworkspaceとNOTICEでMIT OR Apache-2.0。 `LICENSE-MIT` と `LICENSE-APACHE` の本文をローカルGit objectで確認。 [Cargo.toml](https://github.com/storytold/lightcraft/blob/192ff72923c39e6623f2c7ff67ab3a119deb8071/Cargo.toml)・[NOTICE](https://github.com/storytold/lightcraft/blob/192ff72923c39e6623f2c7ff67ab3a119deb8071/NOTICE) |
 | GenzoRoom | `99b5d99b22486f99af312cf2581ea766f0c93d74` のルートLICENSEはGNU AGPL v3。 [LICENSE](../../../LICENSE) |
 
-**推奨候補。** 軸、奇数格子、密度正規化と座標由来のパレットを設計資料として使い、Nativeには選定した色差式を既存Waveformのサンプル規則で実装する。FrontendにはCanvas2Dで独立実装する。現時点で直接移植を必要とする箇所は特定されなかった。仮に後続で `crates/raster/src/histogram.rs::scope_cell/scope_rgb` や `crates/ui-egui/src/panels/histogram.rs::paint_vectorscope` のコードを翻案する場合は、該当箇所の由来とファイル固有条件を再確認し、対象がMIT選択の範囲であることを確認する。固定commit、元ファイル・関数、改変箇所を記録し、該当する著作権表示とMIT許諾本文をソースおよび配布物に保持する。参照用ChromaForgeをmanaged patchの生成元にする必要はない。本調査にコード移植は含まれない。
+**コード由来の方針。** 軸、奇数格子、密度正規化を設計資料として使い、確定した色差式をNativeへ独立実装する。FrontendもCanvas2Dで実装する。ChromaForgeコードの直接移植は予定しない。仮に後続で `crates/raster/src/histogram.rs::scope_cell/scope_rgb` や `crates/ui-egui/src/panels/histogram.rs::paint_vectorscope` のコードを翻案する場合は、該当箇所の由来とファイル固有条件を再確認し、対象がMIT選択の範囲であることを確認する。固定commit、元ファイル・関数、改変箇所を記録し、該当する著作権表示とMIT許諾本文をソースおよび配布物に保持する。参照用ChromaForgeをmanaged patchの生成元にする必要はない。本調査・確定計画にコード移植は含まれない。
 
-## 9. 暫定実装工程と完了条件
+## 9. 実装工程と完了条件
 
-仕様判断後の案。工程はNative artifactとアプリ統合という検証境界で分ける。完成版は対応するNative／Backend／Frontendをそろえて受け入れる。
+工程ごとに実差分のGitHubレビューを行い、承認後に次工程へ進む。中間工程ではNative／Backend／Frontendの契約が一時的に一致しない状態を許容し、そのための互換層は設けない。
 
 | 工程と目的 | 変更対象・依存 | Focused testと完了条件 |
 | --- | --- | --- |
-| 1. Native契約と実artifactを作る | §10の色差・原点・格子仕様決定後。MCP headless特例、Vectorscope集計と既存Waveform、content・schema・patch、manifest、build probe、receipt。対象patchの責任索引を追随させる。 | 無彩色、純色・補色、量子化端、alpha、細長い画像、100万サンプル集中、LE順と固定長。旧Waveform binaryの回帰比較。通常Before／After・Draft／Fullで画像と追加contentを照合し、Crop／Sharpen／Point Color範囲／Region／Native JPEG／公開render／Screenshotへの不混入を既存テスト・必要な回帰テストで確認。実EXEでschema・応答種別・上限probe・SHA-256 receiptがそろえば完了。 |
-| 2. Windows転送・採用・表示を接続する | 工程1の応答形式に依存。Backendのartifact gate、MCP検証とHTTP v3、`rawApi.ts`、ScopePanel、`AnshitsuPage.tsx`、専用Canvas、CSSと日英locale。既存同期経路を使う。 | Backendは `test_lightcraft_raw.py`、`test_windows_raw_api.py`、`test_lightcraft_artifact.py` 等で欠落・過剰・順序・Base64・特殊・長さ境界とartifact拒否。Frontendは `rawApi.test.ts` の非整列offsetと総長、`useRawDocument.test.tsx` と `AnshitsuPage.test.tsx` の採用・Before／After・Region・操作Cancel・失効、ScopePanelと描画の回帰。色票のbin／ターゲット一致、DPRと縦横比、MAG／Resizeで密度の再生成なし、モード変更の通信なし、JPEGの選択肢を確認する。関連テスト、型チェック、ビルド、diff確認を通し、管理artifactと通常／特殊が接続できれば完了。 |
-| 3. ユーザー実機確認と完了監査 | 工程2の統合版を使用。ユーザーがWindows Desktopで実施。必要に応じFindingを修正し、契約、architectureとScope完了記録を追随させる。 | 既知の色票と実写真で軸、75/100ガイド、スキントーン、単色／追加表示色、MAG、縦横リサイズを確認。通常Draft／Full、Before／After・Region、Crop等で画像の選択にScopeが追随することを確認。最初の監査では差分・契約・失敗境界・テスト範囲を点検し、修正箇所と依存境界を再テスト。重大なFindingが解消し、ユーザー受入・文書・実行結果がそろえば完了。 |
+| P3-0 | 事前調査。完了。 | 調査とChromaForge／LightCraft／GenzoRoomのソース確認、計画草案を保存。 |
+| P3-0A | 仕様確定と計画書更新。今回。 | 確定仕様、転送容量、依存工程を本書へ反映し、差分確認後にcommit／push。 |
+| P3-1 | Native集計・MCP接続。 | P3-0A仕様を前提。集計moduleとheadless routing、4 content、schema markerを実装。fixtureは無彩色・ターゲット色・補色・量子化端、alpha無視、細長い画像、1,000,000密度、LE順・paddingを確認。Waveform全値を旧結果と照合。特殊Wholeと対象外経路にVectorscopeが出ないことを確認。レビュー承認とNative focused test完了で次へ。 |
+| P3-2 | Managed patch・artifact契約・正式EXE。 | P3-1に依存。patch、manifest、build probe、receipt、SHA-256、schemaと契約確認を更新し、UPDATE_GUIDEの責務索引を追随。固定upstreamで適用確認、Native focused test、EXE buildとbinary probeを実施。通常／特殊応答のshape・上限・receiptが整合し、レビュー承認後に完了。 |
+| P3-3 | Backend転送・artifact gate。 | P3-2契約に依存。MCP validation、receipt gate、HTTP v3連結と上限を更新。欠落・余剰・順序・prefix・Base64・特殊Whole・長さ境界・artifact拒否のfocused testsを通し、レビュー承認で完了。 |
+| P3-4 | Frontend受信・Scope一体採用。 | P3-3 HTTP契約に依存。`rawApi.ts`で密度をdecodeし既存scope objectへ追加。Preview採用経路を更新。非整列offset・body長、Draft／Full、Before／After、Region Whole Surface、interaction／cancel、特殊Scope保持と失効をfocused testで確認し、レビュー承認で完了。 |
+| P3-5 | Vectorscope描画・UI・操作。 | P3-4に依存。Canvas2D、ガイド・ターゲット・密度描画、MAG、Scope selector、独立scale状態とNumPad guard、日英labelを追加。色票位置、縦横比・DPR・clip、MAG／resizeで再集計・再通信・密度画像再生成なし、既存Scope操作への回帰をfocused testで確認し、型check/buildとレビュー承認で完了。 |
+| P3-6 | 実機確認・完了監査・Finding修正。 | P3-5に依存。ユーザーがWindows Desktopで実写真・色票、応答性、通常／特殊経路を確認。監査Findingを修正し、変更箇所と依存境界を再テスト。実機受入とレビュー承認で完了。 |
+| P3-7 | 文書追随。 | P3-6に依存。計画書の確定結果を反映し、UPDATE_GUIDEの責務別索引、architecture、Scope統合記録など必要な実装文書を更新。文書差分確認とレビュー承認で完了。 |
 
 Python側のfocused testはリポジトリ指定のWindows Python 3.14仮想環境とBackend作業ディレクトリを使う。広い回帰が見つかった場合にだけ検証範囲を広げる。性能ベンチマーク、CPU／DX12比較、P1／P2全面再監査、Docker JPEGへの実装は工程に含めない。
 
-## 10. 未確定仕様とユーザー判断
+## 10. 実機確認後に調整する描画項目
 
 | 判断事項 | 第一候補と決定の観点 |
 | --- | --- |
-| 色差式と表示スケール | Full Range sRGB8＋BT.709係数、+Cb右／+Cr上、0.625で正規化。特定の映像機器の見え方に寄せる必要があればBT.601系との座標差を確認する。 |
-| 格子と精度 | 129×129 u32。省容量の65×65、拡大優先の256×256と比較し、通常サイズとMAGで必要な見え方を決める。 |
-| ターゲットと円目盛 | 75%の6点を初期候補。100%を選択可能にするか、両方表示するか、箱と目盛の細かさを決める。 |
-| スキントーン | 表示有無、初期表示、固定角か参照色投影かを決める。ガイドは診断の目印として扱う。 |
-| 表示色と密度 | 単色から開始する案。単色の色、擬似色切替の要否、Linear／Logarithmicの初期値や切替の要否を決める。実RGB平均を求める場合は転送形式も再検討する。 |
-| MAGと操作 | NormalのみかMAGを設けるか、倍率とクリップ、グリッド挙動、ページ内／セッション跨ぎの設定保持、既存scaleキーの流用または追加キーの要否。 |
+| 発光強度 | 最低発光強度と98 percentileからの明るさが実写真で見やすいか確認する。 |
+| 線形補間 | 257×257密度をNormal／×5表示したとき、粒状感と色差境界が見やすいか確認する。 |
+| ガイドの太さ・コントラスト | グレー加算合成の線、75%ターゲットと密度重畳が黒背景で読めるか確認する。 |
+| 小さいplotとclip | Scope領域の最小寸法・DPRで文字、円、ターゲット、×5表示の視認性を確認する。 |
 
 P3-0で確認したのは固定ソース・既存テストの内容、現行patchとの照合、転送容量の計算まで。候補の実MCP行、画面の密度・ターゲットの見え方、実Windows Desktop上の操作は後続工程で検証する。
