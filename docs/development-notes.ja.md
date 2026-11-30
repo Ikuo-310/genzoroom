@@ -2597,4 +2597,12 @@ WaveformはRGB重畳／Y Only、RGB ParadeはRGB 3区画を表示する。RGB／
 
 最終managed patchは19ファイル、追加1,663行・削除45行、SHA-256 `2f7e4521af527e2e0132470116a9bb23aadb81a63d1f6f4f3a7a7d715f262150`。固定upstreamへの適用に成功した。正式Native EXE SHA-256は`71d25c63546c5d89e2f6efab33431abf6bdceea0a6f31434f98d63345d6608eb`。EXE／receipt／manifestと契約1／2、resolver gateが一致した。ChromaForge参照用commit `fd826150273fd0147389038fe69433e03a1e6978`を参考資料として調査したが、実装記録上、直接移植・翻案コードはない。ChromaForge checkoutはGenzoRoomのpatch生成元ではないため、ChromaForge由来コードの配布表示は不要と判定した。
 
-P2機能は完了し、P3 Vectorscopeは未実装である。性能値は測定しておらず、Docker実機・Export／Immich登録の実行確認も本記録では主張しない。
+Waveform／RGB Paradeの先行P2工程は完了し、今回のポイントカーブHistogram追加工程も下記のとおり完了した。P3 Vectorscopeは未実装である。性能値は測定しておらず、Docker実機・Export／Immich登録の実行確認も本記録では主張しない。
+
+### P2追加工程：ポイントカーブ背景Histogram（2026-11-30）
+
+実装Commit `a600fbd574ba0af21c98eb2a262ff84d1c8207d6`で、Windows Desktopのポイントカーブplotに採用済みの現像後Histogramを表示した。RGB（master）はY、R／G／Bは対応channelを選び、256 bins中の最大値で高さを正規化する。背景は`#000000`、Histogramは半透明で、背景→Histogram→グリッド→既存カーブ表示の順に描画する。pointer eventは取得しない。Histogram未取得・全bin 0では描画しない。ScopePanelの表示選択とは独立し、既存Recipe／History・カーブ操作を変更していない。
+
+データは`AnshitsuPage.rawScopeData.histogram`から`RawAdjustmentControls.curveHistogram`を経て`RawPointCurveControls.histogram`へ渡す。Before／After・RegionのScope選択結果と採用Draft／Full Previewを既存経路で共有する。独立state／cache、専用通信、追加Preview、再集計はない。Native／Backend／managed patch／manifest／MCP／HTTP契約は変更していない。Docker版にはポイントカーブがなく、既存JPEG経路は今回対象外である。
+
+工程検証は`RawPointCurveControls` focused test 24件成功、TypeScript成功、Frontend production build成功、`git diff --check`成功。buildではchunk sizeと依存パッケージの`use client`警告を記録した。ChatGPTによるGitHub差分レビューはPASS、修正要求Findingなし。ユーザーによるWindows Desktop実機表示確認・承認済み。写真切替やBefore／After等の各連動は既存Scope選択経路を使うことを差分レビューで確認したもので、個別の新規統合testで検証済みとは記載しない。実装はP2追加工程として完了し、P3 Vectorscopeは別途指示待ち。

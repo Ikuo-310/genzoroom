@@ -447,3 +447,13 @@ F2〜F5の各Commitは個別にレビューPASS済み。F1はローカル配置�
 ### 14.5 ChromaForge参照と由来
 
 参照用のChromaForge固定commitは`fd826150273fd0147389038fe69433e03a1e6978`。そのRaster集計形式・sampling、密度正規化、98 percentile、色の加算表示等を調査資料として参照した。実装記録では、今回のGenzoRoom Native集計／Frontend描画コードは独立実装であり、ChromaForgeのコードを直接移植または翻案した箇所はない。ChromaForgeはMITまたはGPL-3.0-or-laterを掲げ、固定commitのLICENSE／NOTICEを§4にリンクしているが、取り込んだChromaForge由来コードがないため、本変更にChromaForgeコードの著作権表示を追加する必要はない。これは今回の実装記録上のコード由来の整理であり、法律意見ではない。ChromaForge checkoutはpatch生成元ではなく、managed patchはLightCraft固定upstreamから生成する。
+
+### 14.6 P2追加工程：ポイントカーブ背景Histogram（2026-11-30）
+
+実装Commitは`a600fbd574ba0af21c98eb2a262ff84d1c8207d6`。Windows Desktopのポイントカーブplotに、現像後の採用済みHistogramを半透明の面として表示する。RGB（master）選択時はY、R／G／B選択時は対応planeを使い、既存256 binsの最大値を高さの基準として正規化する。plot背景はユーザー指定の`#000000`。描画順は背景、Histogram、グリッド、既存カーブ表示で、Histogramはpointer eventを受け取らない。対象binが未取得、256 binsでない、または全て0の場合はHistogram pathを描かない。
+
+データは新規取得せず、既存Scope選択結果を`AnshitsuPage.rawScopeData.histogram`から`RawAdjustmentControls.curveHistogram`、`RawPointCurveControls.histogram`へ渡す。Before／AfterおよびRegionのWhole SurfaceはScopePanelと同じ既存選択結果を使う。採用Draft／Full PreviewのScope更新で表示も更新され、カーブチャンネル切替では対応binへ切り替わる。`RawPointCurveControls`はHistogram objectまたは選択チャンネルが変化したときにSVG area pathを再生成する。ScopePanelの表示種類・RGB選択・Y Only・Normal／Expanded・MAGには依存しない。Histogram専用state／cache、通信、追加Preview、再現像、画像再解析、再集計は導入せず、Recipe／Historyおよび既存カーブ操作契約も変更していない。
+
+変更はFrontendの`AnshitsuPage.tsx`、`RawAdjustmentControls.tsx`、`RawPointCurveControls.tsx`、関連test、`style.css`に限定される。Native、Backend、managed patch、manifest、MCP／HTTP契約に変更はない。Docker版にはポイントカーブ機能がないため本機能は対象外であり、既存Docker JPEG経路を変更していない。P3 Vectorscopeとは別工程である。
+
+実装工程では`RawPointCurveControls` focused tests 24件、TypeScript、Frontend production build、`git diff --check`が成功した。buildにはchunk sizeおよび依存パッケージの`use client`に関する警告があった。GitHub差分レビューはPASSで修正要求Findingなし。ユーザーはWindows Desktop実機表示を確認し、採用を承認した。差分レビューで既存Scope選択経路の再利用を確認したが、写真切替やBefore／After等をそれぞれ新規統合testで実証したとは扱わない。
