@@ -15,6 +15,7 @@ let compositeAtText: string[];
 let compositeAtDensity: string[];
 let compositeAtStroke: string[];
 let originalDpr: PropertyDescriptor | undefined;
+let clipArcs: unknown[][];
 
 beforeEach(() => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -22,6 +23,7 @@ beforeEach(() => {
   compositeAtText = [];
   compositeAtDensity = [];
   compositeAtStroke = [];
+  clipArcs = [];
   const raw: Record<string, unknown> = {
     ...calls,
     createImageData: vi.fn((width: number, height: number) => ({ data: new Uint8ClampedArray(width * height * 4) })),
@@ -36,6 +38,9 @@ beforeEach(() => {
   raw.drawImage = calls.drawImage;
   calls.stroke = vi.fn(() => { compositeAtStroke.push(composite); });
   raw.stroke = calls.stroke;
+  let activeArc: unknown[] = [];
+  calls.arc.mockImplementation((...args: unknown[]) => { activeArc = args; });
+  calls.clip.mockImplementation(() => { clipArcs.push(activeArc); });
   context = raw as unknown as CanvasRenderingContext2D;
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => context);
   vi.spyOn(HTMLCanvasElement.prototype, 'getBoundingClientRect').mockReturnValue({
@@ -127,8 +132,30 @@ describe('VectorscopeGraph', () => {
     act(() => root.render(<VectorscopeGraph vectorscope={data} magnified label="Vectorscope" />));
     expect(calls.putImageData).toHaveBeenCalledOnce();
     const magnifiedImageDraw = calls.drawImage.mock.calls.at(-1);
+    const imageCenter = (draw: unknown[]) => ({
+      x: (draw[1] as number) + (draw[3] as number) / 2,
+      y: (draw[2] as number) + (draw[4] as number) / 2,
+    });
+    expect(imageCenter(firstImageDraw!)).toEqual({ x: 120, y: 100 });
+    expect(imageCenter(magnifiedImageDraw!)).toEqual({ x: 120, y: 100 });
     expect(magnifiedImageDraw?.[3]).toBeCloseTo((firstImageDraw?.[3] as number) * 5);
-    expect(calls.clip).toHaveBeenCalled();
+    expect(magnifiedImageDraw?.[4]).toBeCloseTo((firstImageDraw?.[4] as number) * 5);
+    expect(clipArcs).toHaveLength(2);
+    expect(clipArcs[0]).toEqual(clipArcs[1]);
+    expect(calls.clip).toHaveBeenCalledTimes(2);
+    const outerRings = calls.arc.mock.calls.filter(([x, y, radius]) => x === 120 && y === 100 && radius === 90);
+    expect(outerRings).toHaveLength(4);
+    expect(outerRings.slice(0, 2).map(([x, y, radius]) => [x, y, radius])).toEqual([[120, 100, 90], [120, 100, 90]]);
+    expect(outerRings.slice(2).map(([x, y, radius]) => [x, y, radius])).toEqual([[120, 100, 90], [120, 100, 90]]);
+
+    const targetLabels = calls.fillText.mock.calls.filter(([label]) => label === 'R');
+    expect(targetLabels).toHaveLength(2);
+    const [normalTarget, magnifiedTarget] = targetLabels;
+    const targetOffset = (call: unknown[]) => ({ x: (call[1] as number) - 120, y: (call[2] as number) + 8 - 100 });
+    expect(targetOffset(magnifiedTarget!)).toEqual({
+      x: expect.closeTo((targetOffset(normalTarget!).x) * 5, 5),
+      y: expect.closeTo((targetOffset(normalTarget!).y) * 5, 5),
+    });
     act(() => resizeCallback?.());
     Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 2 });
     act(() => window.dispatchEvent(new Event('resize')));

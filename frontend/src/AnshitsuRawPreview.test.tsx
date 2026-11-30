@@ -149,7 +149,13 @@ it('keeps the Native Histogram shortcut available and plots the adopted Native d
 });
 
 it('offers RGB Parade on LightCraft without new previews and falls back to Histogram on JPEG', async () => {
-  const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => null as never);
+  const densityImages: ImageData[] = [];
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({
+    createImageData: (width: number, height: number) => ({ data: new Uint8ClampedArray(width * height * 4) }),
+    putImageData: (image: ImageData) => { densityImages.push(image); },
+    setTransform: vi.fn(), clearRect: vi.fn(), fillRect: vi.fn(), beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(),
+    stroke: vi.fn(), arc: vi.fn(), clip: vi.fn(), rect: vi.fn(), drawImage: vi.fn(), save: vi.fn(), restore: vi.fn(), fillText: vi.fn(),
+  } as unknown as CanvasRenderingContext2D));
   const r = new Uint32Array(256), g = new Uint32Array(256), b = new Uint32Array(256), y = new Uint32Array(256);
   const { waveform, vectorscope } = previewScopes({ r, g, b, y }, 42);
   vi.mocked(rawApi.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1,
@@ -173,6 +179,10 @@ it('offers RGB Parade on LightCraft without new previews and falls back to Histo
   expect([...select.options].at(-1)?.textContent).toBe('Vectorscope');
   expect(host.querySelector('.vectorscope-graph')?.getAttribute('aria-label')).toBe('ベクトルスコープ。横軸はCb、縦軸はCrです。');
   expect(host.querySelector('.histogram-scale-toggle')?.getAttribute('aria-label')).toBe('ベクトルスコープ倍率');
+  const densityImage = densityImages.at(-1)!;
+  expect(densityImage.data[(42 * 4) + 1]).toBe(255);
+  expect(densityImage.data[(42 * 4) + 3]).toBeGreaterThan(0);
+  expect([...densityImage.data.slice(0, 4)]).toEqual([0, 0, 0, 0]);
   expect(vi.mocked(rawApi.rawPreview)).toHaveBeenCalledTimes(previewCalls);
 
   developmentPolicy.engine = 'jpeg';
@@ -183,7 +193,6 @@ it('offers RGB Parade on LightCraft without new previews and falls back to Histo
   expect([...jpegSelect.options].map(option => option.value)).toEqual(['histogram']);
   expect(host.querySelector('.waveform-graph')).toBeNull();
   expect(host.querySelector('.vectorscope-graph')).toBeNull();
-  context.mockRestore();
 });
 
 it('synchronizes the Native Edit menu from the active LightCraft owner and dispatches through the copy handler', async () => {
