@@ -47,6 +47,51 @@ def test_vectorscope_and_whole_response_capacity_match_the_plan():
     assert BUILD.MAX_WHOLE_RESPONSE_BYTES - maximum_parts == 958_452
 
 
+def test_maximum_vectorscope_whole_jsonrpc_line_fits_mcp_and_probe_stdout_limits():
+    png_bytes = 17 * 1024**2
+    png_base64 = base64.b64encode(bytes(png_bytes)).decode('ascii')
+    metadata_limit = 16 * 1024
+    metadata = json.dumps({'padding': '\\' * 4_000}, separators=(',', ':'))
+    metadata += ' ' * (metadata_limit - len(metadata.encode('utf-8')))
+    result = whole_result(metadata=metadata)
+    result['content'][0]['data'] = png_base64
+
+    response = {'jsonrpc': '2.0', 'id': 3, 'result': result}
+    response_line = (json.dumps(response, separators=(',', ':')) + '\n').encode('utf-8')
+    serialized_metadata = json.dumps(metadata, separators=(',', ':')).encode('utf-8')
+    base64_payload_bytes = (len(png_base64)
+                            + len(result['content'][2]['text']) - len(BUILD.WAVEFORM_PREFIX)
+                            + len(result['content'][3]['text']) - len(BUILD.VECTORSCOPE_PREFIX))
+
+    checked_metadata, image, waveform, metadata_bytes = BUILD.validate_waveform_response(
+        result, len(response_line), vectorscope_contract=True)
+
+    assert image['type'] == 'image' and image['mimeType'] == 'image/png'
+    assert len(base64.b64decode(png_base64, validate=True)) == png_bytes
+    assert len(png_base64) == 4 * ((png_bytes + 2) // 3) == 23_767_724
+    assert len(waveform) == BUILD.WAVEFORM_BYTES
+    assert len(BUILD.validate_vectorscope_text(result['content'][3]['text'])) == BUILD.VECTORSCOPE_BYTES
+    assert checked_metadata['padding'].startswith('\\')
+    assert metadata_bytes == metadata_limit
+    assert len(serialized_metadata) > metadata_bytes, 'outer JSON serialization must account for escaped backslashes'
+    assert base64_payload_bytes == BUILD.MAX_WHOLE_BASE64_BODY_BYTES == 24_207_372
+    assert response_line.endswith(b'\n')
+    assert len(response_line) <= BUILD.MAX_WHOLE_RESPONSE_BYTES
+    assert len(response_line) > base64_payload_bytes, 'the measured size must include JSON framing and metadata'
+
+    probe_replies = [
+        {'jsonrpc': '2.0', 'id': 1, 'result': {'serverInfo': {'name': 'lightcraft', 'version': '0.20.0'}}},
+        {'jsonrpc': '2.0', 'id': 2, 'result': {'structuredContent': {'importedIds': [1]}}},
+    ]
+    probe_stdout = b''.join((json.dumps(reply, separators=(',', ':')) + '\n').encode('utf-8')
+                            for reply in probe_replies) + response_line
+    assert len(probe_stdout) <= BUILD.MAX_WHOLE_STDOUT_BYTES
+
+    print(f'max Whole row={len(response_line)} bytes; MCP slack='
+          f'{BUILD.MAX_WHOLE_RESPONSE_BYTES - len(response_line)} bytes; '
+          f'probe stdout={len(probe_stdout)} bytes / {BUILD.MAX_WHOLE_STDOUT_BYTES} byte limit')
+
+
 @pytest.mark.parametrize('vectorscope', [
     'wrong-prefix:' + 'A' * BUILD.VECTORSCOPE_BASE64_CHARS,
     BUILD.VECTORSCOPE_PREFIX + '!' * BUILD.VECTORSCOPE_BASE64_CHARS,
