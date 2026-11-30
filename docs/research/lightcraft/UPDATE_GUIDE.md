@@ -19,7 +19,7 @@ $exe = Join-Path $source "$($manifest.developmentTargetDir)\release\lightcraft-c
 Get-FileHash -Algorithm SHA256 $exe
 ```
 
-`$upstream`はLightCraft公式upstreamのclone URLを指す。`--apply`はmanifest／patch digest・ordered targets・upstream HEAD／versionを検証し、`git apply --check`後に適用する。`--build`はlocked MCP focused tests、release CLI build、生成EXE自身へのschema・応答probeを実行し、成功後に限って隣接`lightcraft-cli.genzoroom.json` receiptを発行する。現行probeはWhole／Crop／BeforeAfter／Draft／WB／Histogram／Waveform、Region、Point Color、Sharpen、Headless Residentを対象とし、合成入力のprobeと実RAW受入を区別する。`--binary`はmanifest・隣接receipt・実EXE SHA-256と実応答契約を再照合する。正確な対象や条件は現行[`build.py`](../../../native/lightcraft/build.py)を参照し、工程当時のprobe結果は履歴として扱う。
+`$upstream`はLightCraft公式upstreamのclone URLを指す。`--apply`はmanifest／patch digest・ordered targets・upstream HEAD／versionを検証し、`git apply --check`後に適用する。`--build`はlocked MCP focused tests、release CLI build、生成EXE自身へのschema・応答probeを実行し、成功後に限って隣接`lightcraft-cli.genzoroom.json` receiptを発行する。現行probeはWhole／Crop／BeforeAfter／Draft／WB／Histogram／Waveform／Vectorscope、Region、Point Color、Sharpen、Headless Residentを対象とし、通常Wholeの4 contentと257×257 u32 Vectorscope binary、24 MiB応答行・26 MiB probe stdout上限を検証する。特殊Whole等は既存2 contentのままである。合成入力のprobeと実RAW受入を区別する。`--binary`はmanifest・隣接receipt・実EXE SHA-256と実応答契約を再照合する。正確な対象や条件は現行[`build.py`](../../../native/lightcraft/build.py)を参照し、工程当時のprobe結果は履歴として扱う。
 
 ビルドEXEと隣接receiptは必ず同じbuild世代の組として扱う。Windows開発checkoutでartifactを自動検出させるときは、manifestの`developmentTargetDir`に従う場所へ両方を配置する。現在は`target-p1a-histogram`であり、開発候補の形は`.tmp/lightcraft-<version-suffix>/<developmentTargetDir>/release/lightcraft-cli.exe`と隣接receiptである。resolver候補順は`.tmp/lightcraft-0.20.0-p3/`、`.tmp/lightcraft-0.20.0-p1/`、`.tmp/lightcraft-0.20.0/`、`.tmp/lightcraft-0.20/`。各候補で最初に存在するEXEを選び、そのartifact gateが不合格でも次候補へfallbackしない。`GENZOROOM_LIGHTCRAFT_EXE`環境変数のキーが存在すれば自動検出より優先され、空指定でも自動検出を止める。明示指定EXEも同じreceipt／SHA／manifest契約検証を受ける。resolverはWindows非frozen開発checkoutでのみ`.tmp`を探索し、frozen配布版では探索しない。
 
@@ -27,13 +27,13 @@ Get-FileHash -Algorithm SHA256 $exe
 
 ## 現行managed patch責務別索引
 
-現行manifestは単一の正式patch [`0001-v0.20.0-whole-frame.patch`](../../../native/lightcraft/patches/0001-v0.20.0-whole-frame.patch)（19ファイル、46 hunk）を管理する。以下の機能群はパッチ内の全hunkを目的別に割り当てた索引である。記載順は責務であり、patch内固定行番号に依存しない。
+現行manifestは単一の正式patch [`0001-v0.20.0-whole-frame.patch`](../../../native/lightcraft/patches/0001-v0.20.0-whole-frame.patch)（20ファイル、47 hunk）を管理する。以下の機能群はパッチ内の全hunkを目的別に割り当てた索引である。記載順は責務であり、patch内固定行番号に依存しない。
 
 | 責務・変更目的 | Native対象・変更 | 維持する契約／上流比較点 | 詳細・既存focused検証 |
 |---|---|---|---|
 | 実描画Frameの伝播 | `pipeline::Rendered`、CPU `render_impl`、GPU `Output::Image`、Engine quick/render job、slide title、UI fixture | 実際に描画した結果に対応するFrame。CPU/GPUで同じ返却境界。fixtureのsynthetic resultはFrameなし | [Geometry descriptor調査](REGION_GEOMETRY_DESCRIPTOR_INVESTIGATION.md)、[旧版接続依存監査§6（現行移植判断の参考）](LIGHTCRAFT_DEPENDENCY_AUDIT.md#6-managed-patchの機能契約別分析)、`probe_whole_frame`、Engine geometry／Whole tests |
 | Geometry IDと原本寸法 | `pipeline::Frame::native_size_at`、`mcp::preview::canonical_crop/frame_metadata`、MCP module、`sha2`依存（Cargo.toml／Cargo.lock） | Geometry descriptor 2、original-grid寸法、Whole／Regionで同じgeometry identity。cropは原本gridへ正規化 | [Geometry descriptor調査](REGION_GEOMETRY_DESCRIPTOR_INVESTIGATION.md#6)、[旧版接続依存監査§6（現行移植判断の参考）](LIGHTCRAFT_DEPENDENCY_AUDIT.md#6-managed-patchの機能契約別分析)、`probe_whole_frame`、Region probe |
-| Whole／Before・After／Draft・Full | `mcp::headless`、`mcp::tools::{helper_tools,render_photo,image_result,call_tool}` | `wholeFrameContract:1`、`beforeAfterContract:1`、`draftContract:1`。標準Engine jobの実画像・kind・quality・frameとの対応 | [v0.20.0移植計画](LIGHTCRAFT_V020_UPGRADE_PLAN.md)の完了記録、MCP Whole tests、`probe_whole_frame` |
+| Whole／Before・After／Draft・Full | `mcp::headless`、`mcp::tools::{helper_tools,render_photo,image_result,call_tool}` | `wholeFrameContract:1`、`beforeAfterContract:1`、`draftContract:1`。標準Engine jobの実画像・kind・quality・frameとの対応。通常Wholeは4 content | [v0.20.0移植計画](LIGHTCRAFT_V020_UPGRADE_PLAN.md)の完了記録、MCP Whole tests、`probe_whole_frame` |
 | Crop編集Preview | `mcp::tools` schema／dispatch、`mcp::headless` crop-edit経路 | `cropEditContract:1`、uncropped bitmapと通常Wholeのgeometry domain分離、通常whole rendering設定を変えない | Crop関連MCP tests、`probe_whole_frame`、[architecture Crop履歴](../../architecture.md) |
 | Region plan／render | Headless Region dispatch、`region_schema.json`、`preview` metadata bridge | `regionContract:1`＋`geometryDescriptorContract:2`。plan／render schema、実window、同じWhole geometry。別応答契約 | [Region設計](RAW_REGION_PREVIEW_DESIGN.md)、[Geometry descriptor調査](REGION_GEOMETRY_DESCRIPTOR_INVESTIGATION.md)、Region tests／`region_probe.py` |
 | 読み取り専用WB候補 | `engine::cmd::develop::{wb_candidate,specs}`、`pipeline::Frame::wb_source_point`、MCP helper／schema | `wbContract:1`。候補取得はread-only、identity echo、通常History操作で適用 | [WB Native契約](WB_NATIVE_CONTRACT.md)、WB Native/MCP tests、`probe_whole_frame` |
@@ -41,12 +41,13 @@ Get-FileHash -Algorithm SHA256 $exe
 | Sharpen一時可視化 | `tools` schema、`headless` Whole dispatch | `sharpenPreviewContract:1`、既存Overlayを一時After Wholeで使い、通常設定／Region／Historyを変えない | [Detail controls統合記録](DETAIL_CONTROLS_INTEGRATION.md)、Sharpen MCP tests、`sharpen_preview_probe.py` |
 | Headless Resident解放・退役・Import | `engine::Session::retire_headless_photo`、`mcp::headless` lifecycle tools／state | `headlessResidentContract:1`。release／retire／import結果とconfirmed ID、部分・不明結果契約 | [Filmstrip Session Optimization](FILMSTRIP_SESSION_OPTIMIZATION.md#p2-4-lightcraft-resident自律入替の正式統合)、Engine/MCP Resident tests、`probe_headless_resident` |
 | Histogram metadata | 既存`Rendered.histogram`を`tools` response metadataとschema markerへ公開 | `histogramContract:1`、RGB/Luma 256 binsとsample数。Native metadataは特殊Wholeにも残り、転送／pack有無とは別 | [SCOPE_INTEGRATION §14](SCOPE_INTEGRATION.md#14-p2実装完了完了監査記録2026-11-29)、Whole MCP tests、`probe_whole_frame` |
-| RGBY Waveform | `mcp::waveform::Waveform::from_rgba8`、`tools::render_photo` internal routing、module registration | `waveformContract:2`、normal headless PNG Wholeの第三content `genzoroom-waveform-v2:`、65,536 bytes／87,384 Base64 chars。特殊Whole／Region／JPEG/public render_photoは含めない | [SCOPE_INTEGRATION §14](SCOPE_INTEGRATION.md#14-p2実装完了完了監査記録2026-11-29)、7 waveform unit tests、`probe_whole_bytes`／`probe_whole_frame` |
+| RGBY Waveform | `mcp::waveform::Waveform::from_rgba8_with_vectorscope`の共有走査、`tools::render_photo` internal routing | `waveformContract:2`、normal headless PNG Wholeの第三content `genzoroom-waveform-v2:`、65,536 bytes／87,384 Base64 chars。RGBY全セルの旧結果fixture照合を含む。特殊Whole／Region／JPEG/public render_photoは含めない | [SCOPE_INTEGRATION §14](SCOPE_INTEGRATION.md#14-p2実装完了完了監査記録2026-11-29)、7既存waveform unit testsと回帰fixture、`probe_whole_bytes`／`probe_whole_frame` |
+| RGB Vectorscope | `mcp::vectorscope::{Vectorscope::add,packed_le}`、`Waveform::from_rgba8_with_vectorscope`、`headless`から通常Wholeへの集計接続 | `vectorscopeContract:1`、schema marker `genzoroom.vectorscopeContract:1`、第4 content `genzoroom-vectorscope-v1:`。257×257 u32、行優先Little-endian、264,196 bytes／352,264 Base64 chars。Alphaを無視し、特殊Whole／Region／JPEG/public render_photoには含めない | `vectorscope::tests`、共有サンプリング・Waveform回帰、通常／特殊Whole binary probe。走査はWaveformと共用し、上流置換時は同じMCP位置・型・bin容量・例外経路のfocused testsとprobeが通ること |
 | Tests・schema・fixture・補助依存 | `engine/src/tests.rs`、`mcp/src/tests.rs`、`mcp/src/region_schema.json`、`mcp/src/lib.rs`、`mcp/Cargo.toml`、`Cargo.lock` | 上記契約のresponse assertions、schema markers、Region schema、test／runtimeで必要な固定済み`sha2`依存。各schema対は別契約として照合 | build.pyのNative test／実binary probes、Region schema照合。機能別リンク先に目的ごとの詳細あり |
 
 #### 全patch target／hunkの責務割当
 
-次表は正式patchにある全46 hunkを19 targetごとに照合した一覧である。対象関数・構造体と目的で分類し、行番号やpatch内の前後位置を移植判断のキーにしない。
+次表は正式patchにある全47 hunkを20 targetごとに照合した一覧である。対象関数・構造体と目的で分類し、行番号やpatch内の前後位置を移植判断のキーにしない。
 
 | Patch target | Hunk | 責務・変更目的 |
 |---|---:|---|
@@ -60,19 +61,20 @@ Get-FileHash -Algorithm SHA256 $exe
 | `crates/gpu/src/render.rs` | 2 | GPU実render結果からpipeline Frameを伝播 |
 | `crates/mcp/Cargo.toml` | 1 | descriptor hash用のworkspace `sha2`依存 |
 | `crates/mcp/src/headless.rs` | 6 | Whole／Crop／Region描画dispatch、WB／overlay接続、Resident lifecycle |
-| `crates/mcp/src/lib.rs` | 1 | preview／waveform等のMCP module登録 |
+| `crates/mcp/src/lib.rs` | 1 | preview／scope等のMCP module登録 |
 | `crates/mcp/src/preview.rs` | 1 | 実Frame metadata、canonical crop、geometry descriptor |
 | `crates/mcp/src/region_schema.json` | 1 | Native Region plan／render schema artifact |
 | `crates/mcp/src/tests.rs` | 4 | MCP tools/schema、Whole／WB／Region／overlay／Resident response tests |
-| `crates/mcp/src/tools.rs` | 13 | Whole／BeforeAfter／Draft、Crop、Region、WB、Point Color、Sharpen、Histogram、Waveform公開境界 |
-| `crates/mcp/src/waveform.rs` | 1 | RGBA8からRGBY 128×64集計とlittle-endian u16 pack |
+| `crates/mcp/src/tools.rs` | 13 | Whole／BeforeAfter／Draft、Crop、Region、WB、Point Color、Sharpen、Histogram、Waveform、Vectorscope公開境界 |
+| `crates/mcp/src/vectorscope.rs` | 1 | BT.709 RGB差分から257×257 u32 density格子への集計とlittle-endian pack |
+| `crates/mcp/src/waveform.rs` | 1 | 共通サンプリング走査でRGBY 128×64 u16とVectorscope u32を集計・pack |
 | `crates/pipeline/src/geometry.rs` | 1 | `Frame::native_size_at`と原本寸法写像 |
 | `crates/pipeline/src/lib.rs` | 3 | Rendered／CPU pipelineでのFrame保持と伝播 |
 | `crates/ui-egui/src/render.rs` | 1 | synthetic UI render fixtureのRendered shape追随 |
 
-合計19 targets／46 hunks。MCP Region schema hunkは`backend/raw_region_native_schema.json`と対になるNative／Backend境界である。これは`backend/raw_region_schema.json`と`frontend/src/rawRegion.schema.json`のBackend／Frontend境界とは別対で、build.pyも個別に照合する。
+合計20 targets／47 hunks。MCP Region schema hunkは`backend/raw_region_native_schema.json`と対になるNative／Backend境界である。これは`backend/raw_region_schema.json`と`frontend/src/rawRegion.schema.json`のBackend／Frontend境界とは別対で、build.pyも個別に照合する。
 
-契約番号の現行一覧もmanifestを正本とする。contract 2は`geometryDescriptorContract`と`waveformContract`。contract 1は`wholeFrameContract`、`cropEditContract`、`beforeAfterContract`、`draftContract`、`regionContract`、`wbContract`、`pointColorRangeContract`、`sharpenPreviewContract`、`headlessResidentContract`、`histogramContract`。RegionのNative／Backend schema対とBackend／Frontend schema対は別の接続境界であり、同一ファイルとして扱わない。
+契約番号の現行一覧もmanifestを正本とする。contract 2は`geometryDescriptorContract`と`waveformContract`。contract 1は`wholeFrameContract`、`cropEditContract`、`beforeAfterContract`、`draftContract`、`regionContract`、`wbContract`、`pointColorRangeContract`、`sharpenPreviewContract`、`headlessResidentContract`、`histogramContract`、`vectorscopeContract`。RegionのNative／Backend schema対とBackend／Frontend schema対は別の接続境界であり、同一ファイルとして扱わない。
 
 Geometry descriptorを上流機能で置換する場合の比較条件と既存調査は[Geometry descriptor調査§6](REGION_GEOMETRY_DESCRIPTOR_INVESTIGATION.md#6)を参照する。上流の標準機能で実際のFrame、Whole／Region geometry、原本座標、Region window、二つのschema境界を満たせるなら対応patchは廃止候補となる。必要条件はAPI名ではなく利用側契約で判定し、LightCraftのCPU／GPU内部実装や性能を管理しない。
 

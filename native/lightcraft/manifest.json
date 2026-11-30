@@ -2,7 +2,7 @@
   "patches": [
     {
       "file": "patches/0001-v0.20.0-whole-frame.patch",
-      "purpose": "Expose Whole/Region rendering, Histogram/WFM contracts and headless resident lifecycle",
+      "purpose": "Expose Whole/Region rendering, Histogram/WFM/Vectorscope contracts and headless resident lifecycle",
       "targets": [
         "Cargo.lock",
         "crates/engine/src/cmd/develop.rs",
@@ -19,14 +19,15 @@
         "crates/mcp/src/region_schema.json",
         "crates/mcp/src/tests.rs",
         "crates/mcp/src/tools.rs",
+        "crates/mcp/src/vectorscope.rs",
         "crates/mcp/src/waveform.rs",
         "crates/pipeline/src/geometry.rs",
         "crates/pipeline/src/lib.rs",
         "crates/ui-egui/src/render.rs"
       ],
-      "sha256": "2f7e4521af527e2e0132470116a9bb23aadb81a63d1f6f4f3a7a7d715f262150",
-      "files": 19,
-      "insertions": 1663,
+      "sha256": "bf4f348a545c83d46e3c80daa747aa8b0212479df558490441a3256946d36b4a",
+      "files": 20,
+      "insertions": 1904,
       "deletions": 45
     }
   ],
@@ -44,5 +45,6 @@
   "sharpenPreviewContract": 1,
   "headlessResidentContract": 1,
   "histogramContract": 1,
-  "waveformContract": 2
+  "waveformContract": 2,
+  "vectorscopeContract": 1
 }

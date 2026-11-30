@@ -45,12 +45,16 @@ def probe(binary):
 
                 def meta(result, expected_count):
                     content = ok(result)['content']
-                    if len(content) != expected_count:
+                    expected_types = ['image', 'text', 'text', 'text'] if expected_count == 4 else ['image', 'text']
+                    if [item.get('type') for item in content] != expected_types:
                         raise ValueError('sharpen preview content contract mismatch')
                     image = next(item for item in content if item['type'] == 'image')
                     if image['mimeType'] != 'image/png' or not base64.b64decode(image['data'], validate=True).startswith(b'\x89PNG\r\n\x1a\n'):
                         raise ValueError('invalid preview image')
-                    return json.loads(next(item['text'] for item in content if item['type'] == 'text'))
+                    metadata = json.loads(next(item['text'] for item in content if item['type'] == 'text'))
+                    if '_genzoroom_vectorscope' in metadata:
+                        raise ValueError('internal Vectorscope metadata leaked')
+                    return metadata
 
                 request('initialize', {'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {'name': 'genzoroom-build', 'version': '1'}})
                 process.stdin.write(json.dumps({'jsonrpc': '2.0', 'method': 'notifications/initialized'}) + '\n')
@@ -81,8 +85,8 @@ def probe(binary):
                               {'sharpen_preview': 'mask', 'point_color_range_index': 0}):
                     if call('render_preview', {**args, **extra}).get('isError') is not True:
                         raise ValueError(f'invalid preview accepted: {extra}')
-                normal = meta(call('render_preview', args), 3)
-                before = meta(call('render_preview', {**args, 'before': True}), 3)
+                normal = meta(call('render_preview', args), 4)
+                before = meta(call('render_preview', {**args, 'before': True}), 4)
                 point = meta(call('render_preview', {**args, 'point_color_range_index': 0}), 2)
                 if normal.get('kind') != 'after' or 'sharpenPreview' in normal or before.get('kind') != 'before' or point.get('pointColorRangeIndex') != 0:
                     raise ValueError('existing preview contract mismatch')

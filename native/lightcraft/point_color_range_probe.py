@@ -39,13 +39,17 @@ def probe(binary):
                 return result
             def image_meta(result, expected_count):
                 content = ok(result)['content']
-                if len(content) != expected_count:
+                expected_types = ['image', 'text', 'text', 'text'] if expected_count == 4 else ['image', 'text']
+                if [item.get('type') for item in content] != expected_types:
                     raise ValueError('Point Color Range content contract mismatch')
                 image = next(item for item in content if item['type'] == 'image')
                 png = base64.b64decode(image['data'], validate=True)
                 if image['mimeType'] != 'image/png' or not png.startswith(b'\x89PNG\r\n\x1a\n'):
                     raise ValueError('Point Color Range image mismatch')
-                return json.loads(next(item['text'] for item in content if item['type'] == 'text'))
+                metadata = json.loads(next(item['text'] for item in content if item['type'] == 'text'))
+                if '_genzoroom_vectorscope' in metadata:
+                    raise ValueError('internal Vectorscope metadata leaked')
+                return metadata
             request('initialize', {'protocolVersion':'2025-06-18','capabilities':{},'clientInfo':{'name':'genzoroom-build','version':'1'}})
             process.stdin.write(json.dumps({'jsonrpc':'2.0','method':'notifications/initialized'}) + '\n')
             process.stdin.flush()
@@ -61,7 +65,7 @@ def probe(binary):
             command('library.select', {'ids':[1],'active':1,'mode':'replace'})
             command('develop.merge', {'settings':{'point_colors':[{'lum':0.5,'chroma':0.1,'hue':30.0},{'lum':0.6,'chroma':0.12,'hue':210.0}]}})
             settings = ok(call('get_develop', {'id':1}))['structuredContent']
-            normal = image_meta(call('render_preview', {'id':1,'max_side':64,'quality':'full','include_frame':True}), 3)
+            normal = image_meta(call('render_preview', {'id':1,'max_side':64,'quality':'full','include_frame':True}), 4)
             if 'pointColorRangeIndex' in normal:
                 raise ValueError('normal Whole contains overlay metadata')
             for quality, index in [('draft', 0), ('full', 1)]:

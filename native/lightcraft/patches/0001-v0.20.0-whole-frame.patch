@@ -255,7 +255,7 @@ index b05dae56ff5fccab298fc6dee10239ddd47ed4b9..2de01852f042f6d57040223c2e9764fd
 +sha2 = { workspace = true }
  log = { workspace = true }
 diff --git a/crates/mcp/src/headless.rs b/crates/mcp/src/headless.rs
-index 11de914173043a86ea701ee0f9d55a89e92f2add..330e836344477f697d23efe67ef8c375f75b5836 100644
+index 11de914173043a86ea701ee0f9d55a89e92f2add..d59a783c5d0325fbd574802c0ce679553c4145ea 100644
 --- a/crates/mcp/src/headless.rs
 +++ b/crates/mcp/src/headless.rs
 @@ -1,7 +1,8 @@
@@ -501,7 +501,7 @@ index 11de914173043a86ea701ee0f9d55a89e92f2add..330e836344477f697d23efe67ef8c375
              }
              "engine.commands" => {
                  let mut v: Vec<Value> = self.session.commands().into_iter().map(|c| serde_json::to_value(c).unwrap_or_default()).collect();
-@@ -139,15 +335,225 @@ impl Backend for Headless {
+@@ -139,15 +335,227 @@ impl Backend for Headless {
                  Ok(Value::Array(v))
              }
              "ui.render" => {
@@ -586,8 +586,10 @@ index 11de914173043a86ea701ee0f9d55a89e92f2add..330e836344477f697d23efe67ef8c375
 +                    && sharpen_preview.is_none()
 +                    && point_color_range_index.is_none()
 +                {
-+                    let packed = crate::base64_encode(&crate::waveform::Waveform::from_rgba8(&img).packed_le());
++                    let (waveform, vectorscope) = crate::waveform::Waveform::from_rgba8_with_vectorscope(&img);
++                    let packed = crate::base64_encode(&waveform.packed_le());
 +                    result["_genzoroom_waveform"] = json!(packed);
++                    result["_genzoroom_vectorscope"] = json!(crate::base64_encode(&vectorscope.packed_le()));
 +                }
 +                result["histogram"] = json!({
 +                    "r": histogram.r,
@@ -735,10 +737,10 @@ index 11de914173043a86ea701ee0f9d55a89e92f2add..330e836344477f697d23efe67ef8c375
              "app.export" => self.export(&p),
              m if m.starts_with("ui.") || m == "app.quit" => {
 diff --git a/crates/mcp/src/lib.rs b/crates/mcp/src/lib.rs
-index 4f9251bcba216893241308d83f9f92ea8fc8e204..41eddf3a6100e8b7f03575f07e69bdf47816b852 100644
+index 4f9251bcba216893241308d83f9f92ea8fc8e204..b443f2705ab6836926fa406e53a97b3252e0b864 100644
 --- a/crates/mcp/src/lib.rs
 +++ b/crates/mcp/src/lib.rs
-@@ -19,8 +19,10 @@
+@@ -19,8 +19,11 @@
  mod backend;
  mod base64;
  mod headless;
@@ -746,6 +748,7 @@ index 4f9251bcba216893241308d83f9f92ea8fc8e204..41eddf3a6100e8b7f03575f07e69bdf4
  mod server;
  mod tools;
 +mod waveform;
++mod vectorscope;
  
  pub use backend::{Backend, ProgressHook, Remote};
  pub use base64::{base64_decode, base64_encode};
@@ -901,7 +904,7 @@ index 0000000000000000000000000000000000000000..6b3a5371dfef3a3337a7fbe2afc68414
 +  }
 +}
 diff --git a/crates/mcp/src/tests.rs b/crates/mcp/src/tests.rs
-index 7cc61a31863f15eff39e41516926d4ee4fb62f3c..e80c488bdbeee041063b4e4247cd4d841085c3de 100644
+index 7cc61a31863f15eff39e41516926d4ee4fb62f3c..22d437a192389017fb53ce4fdf02fb8b2305aa4e 100644
 --- a/crates/mcp/src/tests.rs
 +++ b/crates/mcp/src/tests.rs
 @@ -13,6 +13,316 @@ fn server() -> Server {
@@ -1249,19 +1252,20 @@ index 7cc61a31863f15eff39e41516926d4ee4fb62f3c..e80c488bdbeee041063b4e4247cd4d84
  /// The `import` helper passes the copy options through: a folder template files the copy.
  #[test]
  fn import_tool_copies_with_a_folder_template() {
-@@ -421,6 +752,11 @@ fn core_tools_have_hints_and_reject_unknown_keys() {
+@@ -421,6 +752,12 @@ fn core_tools_have_hints_and_reject_unknown_keys() {
              assert!(r["error"]["message"].as_str().unwrap().contains("misspelled"), "{r}");
          }
          let preview = tools.iter().find(|t| t["name"] == "render_preview").unwrap();
 +        assert_eq!(preview["_meta"]["genzoroom.histogramContract"], 1);
 +        assert_eq!(preview["_meta"]["genzoroom.waveformContract"], 2);
++        assert_eq!(preview["_meta"]["genzoroom.vectorscopeContract"], 1);
 +        assert_eq!(preview["inputSchema"]["properties"]["point_color_range_index"],
 +            json!({"type":"integer","minimum":0,"maximum":7,
 +                "description":"Visualize the selected Point Color range (After only; requires Color enabled)"}));
          assert_eq!(preview["annotations"]["readOnlyHint"], true);
          assert!(preview["inputSchema"]["properties"].get("path").is_none());
          let writer = tools.iter().find(|t| t["name"] == "render_photo").unwrap();
-@@ -602,3 +938,223 @@ fn render_and_screenshot_pngs_go_through_a_private_folder() {
+@@ -602,3 +939,233 @@ fn render_and_screenshot_pngs_go_through_a_private_folder() {
          folders.push(dir);
      }
  }
@@ -1296,7 +1300,7 @@ index 7cc61a31863f15eff39e41516926d4ee4fb62f3c..e80c488bdbeee041063b4e4247cd4d84
 +    let preview_meta: Value = serde_json::from_str(preview.content[1]["text"].as_str().unwrap()).unwrap();
 +    assert_eq!(preview_meta["frame"]["geometryId"], meta["frame"]["geometryId"]);
 +    assert!(valid_sdr_histogram(&preview_meta["histogram"]));
-+    assert_waveform_matches_png(&preview);
++    assert_scopes_match_png(&preview);
 +    assert_eq!(call_tool(&mut h, "render_preview", &json!({"id": id, "max_side": 64, "format": "jpeg"})).content.len(), 2);
 +    assert!(call_tool(&mut h, "render_preview", &json!({"id": u64::MAX, "max_side": 64})).is_error);
 +}
@@ -1313,7 +1317,7 @@ index 7cc61a31863f15eff39e41516926d4ee4fb62f3c..e80c488bdbeee041063b4e4247cd4d84
 +    assert!(valid_sdr_histogram(&before_meta["histogram"]));
 +    assert!(before_meta["beforeFingerprint"].as_str().is_some());
 +    assert_eq!(before_meta["frame"]["fullWidth"], before_meta["width"]);
-+    assert_waveform_matches_png(&before);
++    assert_scopes_match_png(&before);
 +    h.session.execute("develop.set", &json!({"values":{"light.exposure":1.0}})).unwrap();
 +    let after = call_tool(&mut h, "render_preview", &json!({"id":id,"max_side":64,"include_frame":true,"quality":"full"}));
 +    assert!(!after.is_error, "{after:?}");
@@ -1323,7 +1327,7 @@ index 7cc61a31863f15eff39e41516926d4ee4fb62f3c..e80c488bdbeee041063b4e4247cd4d84
 +    assert!(valid_sdr_histogram(&after_meta["histogram"]));
 +    assert_eq!(after_meta["frame"]["window"], Value::Null);
 +    assert_ne!(before.image().unwrap().0, after.image().unwrap().0);
-+    assert_waveform_matches_png(&after);
++    assert_scopes_match_png(&after);
 +
 +    for (is_before, quality) in [(true, "full"), (false, "draft")] {
 +        let result = call_tool(&mut h, "render_preview", &json!({"id":id,"max_side":64,"before":is_before,"quality":quality}));
@@ -1332,7 +1336,7 @@ index 7cc61a31863f15eff39e41516926d4ee4fb62f3c..e80c488bdbeee041063b4e4247cd4d84
 +        assert_eq!(meta["kind"], if is_before { "before" } else { "after" });
 +        assert_eq!(meta["quality"], quality);
 +        assert!(valid_sdr_histogram(&meta["histogram"]));
-+        assert_waveform_matches_png(&result);
++        assert_scopes_match_png(&result);
 +    }
 +}
 +
@@ -1344,13 +1348,14 @@ index 7cc61a31863f15eff39e41516926d4ee4fb62f3c..e80c488bdbeee041063b4e4247cd4d84
 +    }) && histogram["samples"].as_u64().is_some_and(|samples| samples > 0)
 +}
 +
-+fn assert_waveform_matches_png(result: &crate::ToolResult) {
++fn assert_scopes_match_png(result: &crate::ToolResult) {
 +    assert!(!result.is_error, "{result:?}");
-+    assert_eq!(result.content.len(), 3);
++    assert_eq!(result.content.len(), 4);
 +    assert_eq!(result.content[0]["mimeType"], "image/png");
 +    assert_eq!(result.content[1]["type"], "text");
 +    let metadata: Value = serde_json::from_str(result.content[1]["text"].as_str().unwrap()).unwrap();
 +    assert!(metadata.get("_genzoroom_waveform").is_none());
++    assert!(metadata.get("_genzoroom_vectorscope").is_none());
 +    assert_eq!(result.content[2]["type"], "text");
 +    let text = result.content[2]["text"].as_str().unwrap();
 +    let encoded = text.strip_prefix("genzoroom-waveform-v2:").unwrap();
@@ -1361,6 +1366,15 @@ index 7cc61a31863f15eff39e41516926d4ee4fb62f3c..e80c488bdbeee041063b4e4247cd4d84
 +    let png = crate::base64::base64_decode(result.content[0]["data"].as_str().unwrap()).unwrap();
 +    let decoded = lightcraft_codecs::decode(&png, lightcraft_codecs::DecodeOptions::default()).unwrap().to_srgb8();
 +    assert_eq!(data, crate::waveform::Waveform::from_rgba8(&decoded).packed_le());
++    assert_eq!(result.content[3]["type"], "text");
++    let text = result.content[3]["text"].as_str().unwrap();
++    let encoded = text.strip_prefix("genzoroom-vectorscope-v1:").unwrap();
++    assert_eq!(encoded.len(), 352_264);
++    assert!(encoded.ends_with("=="));
++    let data = crate::base64::base64_decode(encoded).unwrap();
++    assert_eq!(data.len(), crate::vectorscope::PACKED_BYTES);
++    let (_, expected_vectorscope) = crate::waveform::Waveform::from_rgba8_with_vectorscope(&decoded);
++    assert_eq!(data, expected_vectorscope.packed_le());
 +}
 +
 +#[test]
@@ -1486,10 +1500,10 @@ index 7cc61a31863f15eff39e41516926d4ee4fb62f3c..e80c488bdbeee041063b4e4247cd4d84
 +    assert_eq!(h.session.execute("develop.get", &json!({"id": id})).unwrap(), before);
 +}
 diff --git a/crates/mcp/src/tools.rs b/crates/mcp/src/tools.rs
-index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..873e66d3aa7ccc62c1b9c9dbbd19fb91efc81a3e 100644
+index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..4b44341c7e38ee47f2b67ea760d04d483063e081 100644
 --- a/crates/mcp/src/tools.rs
 +++ b/crates/mcp/src/tools.rs
-@@ -63,12 +63,19 @@ impl ToolResult {
+@@ -63,12 +63,20 @@ impl ToolResult {
  }
  
  fn tool(name: &str, title: &str, description: &str, properties: Value, required: &[&str]) -> Value {
@@ -1504,14 +1518,15 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..873e66d3aa7ccc62c1b9c9dbbd19fb91
 +    if name == "render_preview" {
 +        definition["_meta"] = json!({
 +            "genzoroom.histogramContract": 1,
-+            "genzoroom.waveformContract": 2
++            "genzoroom.waveformContract": 2,
++            "genzoroom.vectorscopeContract": 1
 +        });
 +    }
 +    definition
  }
  
  fn ids_schema(what: &str) -> Value {
-@@ -78,7 +85,29 @@ fn ids_schema(what: &str) -> Value {
+@@ -78,7 +86,29 @@ fn ids_schema(what: &str) -> Value {
  /// The hand-written helper tools. UI tools are included only when a desktop app is attached.
  pub fn helper_tools(has_ui: bool) -> Vec<Value> {
      let photo_id = json!({"type": "integer", "description": "Photo id (default: the active photo). Makes that photo active first."});
@@ -1541,7 +1556,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..873e66d3aa7ccc62c1b9c9dbbd19fb91
          tool(
              "command_list",
              "List commands",
-@@ -116,10 +145,17 @@ pub fn helper_tools(has_ui: bool) -> Vec<Value> {
+@@ -116,10 +146,17 @@ pub fn helper_tools(has_ui: bool) -> Vec<Value> {
          tool(
              "render_preview",
              "Render preview",
@@ -1560,7 +1575,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..873e66d3aa7ccc62c1b9c9dbbd19fb91
                  "format": {"type": "string", "enum": ["png", "jpeg"], "description": "Image encoding (default png; jpeg is smaller)"},
              }),
              &[],
-@@ -219,6 +255,10 @@ pub fn helper_tools(has_ui: bool) -> Vec<Value> {
+@@ -219,6 +256,10 @@ pub fn helper_tools(has_ui: bool) -> Vec<Value> {
              json!({
                  "id": {"type": "integer", "description": "Photo id (default: the active photo); selection is unchanged"},
                  "size": {"type": "integer", "description": "Long edge in pixels (default 1024, max 4096)"},
@@ -1571,7 +1586,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..873e66d3aa7ccc62c1b9c9dbbd19fb91
                  "format": {"type": "string", "enum": ["png", "jpeg"], "description": "Image encoding (default png; jpeg is smaller)"},
                  "path": {"type": "string", "description": "Also save the rendered file here"}
              }),
-@@ -273,6 +313,29 @@ pub fn helper_tools(has_ui: bool) -> Vec<Value> {
+@@ -273,6 +314,29 @@ pub fn helper_tools(has_ui: bool) -> Vec<Value> {
              &[],
          ),
      ];
@@ -1601,7 +1616,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..873e66d3aa7ccc62c1b9c9dbbd19fb91
      if has_ui {
          v.extend([
              tool("ui_inspect", "Inspect UI", "UI state and selection (same as inspect_ui).", json!({}), &[]),
-@@ -334,6 +397,23 @@ pub fn helper_tools(has_ui: bool) -> Vec<Value> {
+@@ -334,6 +398,23 @@ pub fn helper_tools(has_ui: bool) -> Vec<Value> {
              ),
          ]);
      }
@@ -1625,7 +1640,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..873e66d3aa7ccc62c1b9c9dbbd19fb91
      v
  }
  
-@@ -378,6 +458,7 @@ fn annotations(name: &str, title: &str) -> Value {
+@@ -378,6 +459,7 @@ fn annotations(name: &str, title: &str) -> Value {
              | "list_commands"
              | "doc_inspect"
              | "render_preview"
@@ -1633,7 +1648,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..873e66d3aa7ccc62c1b9c9dbbd19fb91
              | "query_photos"
              | "list_controls"
              | "get_develop"
-@@ -539,7 +620,7 @@ fn check_save_path(b: &mut dyn Backend, args: &Value) -> Result<(), String> {
+@@ -539,7 +621,7 @@ fn check_save_path(b: &mut dyn Backend, args: &Value) -> Result<(), String> {
      }
  }
  
@@ -1642,7 +1657,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..873e66d3aa7ccc62c1b9c9dbbd19fb91
      if let Err(e) = check_save_path(b, args) {
          return ToolResult::error(e);
      }
-@@ -557,13 +638,41 @@ fn render_photo(b: &mut dyn Backend, args: &Value) -> ToolResult {
+@@ -557,13 +639,51 @@ fn render_photo(b: &mut dyn Backend, args: &Value) -> ToolResult {
          Err(e) => return ToolResult::error(e),
      };
      let path = tmp.file.to_string_lossy().to_string();
@@ -1676,17 +1691,27 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..873e66d3aa7ccc62c1b9c9dbbd19fb91
      meta["id"] = json!(id);
 -    image_result(&tmp.file, None, args.get("format").and_then(Value::as_str).unwrap_or("png"), args.get("path").and_then(Value::as_str), meta)
 +    let waveform = meta.as_object_mut().and_then(|object| object.remove("_genzoroom_waveform"));
-+    let mut result = image_result(&tmp.file, None, args.get("format").and_then(Value::as_str).unwrap_or("png"), args.get("path").and_then(Value::as_str), meta);
++    let vectorscope = meta.as_object_mut().and_then(|object| object.remove("_genzoroom_vectorscope"));
++    let format = args.get("format").and_then(Value::as_str).unwrap_or("png");
++    let mut result = image_result(&tmp.file, None, format, args.get("path").and_then(Value::as_str), meta);
 +    if !result.is_error
 +        && let Some(waveform) = waveform.as_ref().and_then(Value::as_str)
 +    {
 +        result.content.push(json!({"type":"text", "text":format!("genzoroom-waveform-v2:{waveform}")}));
 +    }
++    if include_waveform && format == "png" && !result.is_error
++        && let Some(Value::String(vectorscope)) = vectorscope
++    {
++        let mut text = String::with_capacity("genzoroom-vectorscope-v1:".len() + vectorscope.len());
++        text.push_str("genzoroom-vectorscope-v1:");
++        text.push_str(&vectorscope);
++        result.content.push(json!({"type":"text", "text":text}));
++    }
 +    result
  }
  
  fn screenshot(b: &mut dyn Backend, args: &Value) -> ToolResult {
-@@ -609,6 +718,88 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
+@@ -609,6 +729,88 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
          return ToolResult::from(exec(b, &rest.replace('_', "."), args.clone()));
      }
      match name {
@@ -1775,7 +1800,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..873e66d3aa7ccc62c1b9c9dbbd19fb91
          "list_commands" | "command_list" => {
              let filter = s("filter").unwrap_or("").to_lowercase();
              let enabled_only = args.get("enabled_only").and_then(Value::as_bool).unwrap_or(false);
-@@ -632,6 +823,15 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
+@@ -632,6 +834,15 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
              Some(c) => ToolResult::from(exec(b, c, args.get("params").cloned().filter(|p| !p.is_null()).unwrap_or(json!({})))),
              None => ToolResult::error("missing `id`"),
          },
@@ -1791,7 +1816,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..873e66d3aa7ccc62c1b9c9dbbd19fb91
          "command_batch" => {
              let Some(steps) = args.get("steps").and_then(Value::as_array) else { return ToolResult::error("missing `steps`") };
              let stop = args.get("stop_on_error").and_then(Value::as_bool).unwrap_or(true);
-@@ -664,11 +864,15 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
+@@ -664,11 +875,15 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
          }
          "doc_inspect" => ToolResult::from(doc_inspect(b)),
          "render_preview" => {
@@ -1809,7 +1834,7 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..873e66d3aa7ccc62c1b9c9dbbd19fb91
          }
          "run_command" => match s("command") {
              Some(c) => ToolResult::from(exec(b, c, args.get("params").cloned().filter(|p| !p.is_null()).unwrap_or(json!({})))),
-@@ -759,7 +963,7 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
+@@ -759,7 +974,7 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
                  exec(b, "crop.set", obj(args, &["rect", "angle"]))
              }
          })),
@@ -1818,12 +1843,191 @@ index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..873e66d3aa7ccc62c1b9c9dbbd19fb91
          "export" => ToolResult::from(activate(b, args).and_then(|_| {
              exec(
                  b,
+diff --git a/crates/mcp/src/vectorscope.rs b/crates/mcp/src/vectorscope.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..ddc321babb3e90da74ee8ec947a23d4e576dd28f
+--- /dev/null
++++ b/crates/mcp/src/vectorscope.rs
+@@ -0,0 +1,173 @@
++//! Sample display-encoded RGB pixels into a 257×257 BT.709 chroma density grid.
++
++pub const SIDE: usize = 257;
++pub const CELLS: usize = SIDE * SIDE;
++pub const PACKED_BYTES: usize = CELLS * 4;
++
++fn bin_coordinates(cb: f64, cr: f64) -> (usize, usize) {
++    let x = (128.0 + (128.0 * cb).round()).clamp(0.0, 256.0) as usize;
++    let y = (128.0 - (128.0 * cr).round()).clamp(0.0, 256.0) as usize;
++    (x, y)
++}
++
++pub struct Vectorscope {
++    cells: Vec<u32>,
++}
++
++impl Vectorscope {
++    pub fn empty() -> Self {
++        Self { cells: vec![0; CELLS] }
++    }
++
++    pub fn add(&mut self, pixel: &[u8]) {
++        let r = f64::from(pixel[0]) / 255.0;
++        let g = f64::from(pixel[1]) / 255.0;
++        let b = f64::from(pixel[2]) / 255.0;
++        let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
++        let cb = (b - y) / 1.8556 / 0.625;
++        let cr = (r - y) / 1.5748 / 0.625;
++        let (x, y) = bin_coordinates(cb, cr);
++        self.cells[y * SIDE + x] += 1;
++    }
++
++    pub fn packed_le(self) -> Vec<u8> {
++        let mut bytes = Vec::with_capacity(PACKED_BYTES);
++        for count in self.cells {
++            bytes.extend_from_slice(&count.to_le_bytes());
++        }
++        bytes
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn cell(r: u8, g: u8, b: u8) -> (usize, usize) {
++        let mut scope = Vectorscope::empty();
++        scope.add(&[r, g, b, 0]);
++        let bytes = scope.packed_le();
++        let index = bytes.chunks_exact(4).position(|value| value != [0, 0, 0, 0]).unwrap_or(0);
++        (index % SIDE, index / SIDE)
++    }
++
++    fn density_at(bytes: &[u8], x: usize, y: usize) -> u32 {
++        let offset = (y * SIDE + x) * 4;
++        u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
++    }
++
++    #[test]
++    fn neutrals_land_in_the_single_centre_cell() {
++        assert_eq!(cell(128, 128, 128), (128, 128));
++        assert_eq!(cell(0, 0, 0), (128, 128));
++        assert_eq!(cell(255, 255, 255), (128, 128));
++    }
++
++    #[test]
++    fn colors_and_complements_are_symmetric_around_neutral() {
++        for (color, complement) in [([255, 0, 0], [0, 255, 255]), ([0, 255, 0], [255, 0, 255]), ([0, 0, 255], [255, 255, 0])] {
++            let a = cell(color[0], color[1], color[2]);
++            let b = cell(complement[0], complement[1], complement[2]);
++            assert_eq!(a.0 + b.0, 256);
++            assert_eq!(a.1 + b.1, 256);
++        }
++    }
++
++    #[test]
++    fn primaries_and_quantized_seventy_five_percent_targets_use_expected_bins() {
++        // Coordinates are independently calculated from the documented BT.709 equations.
++        for (rgb, expected) in [
++            ([255, 0, 0], (105, 26)),
++            ([0, 255, 0], (49, 221)),
++            ([0, 0, 255], (230, 137)),
++            ([0, 255, 255], (151, 230)),
++            ([255, 0, 255], (207, 35)),
++            ([255, 255, 0], (26, 119)),
++            ([255, 64, 64], (110, 51)),
++            ([64, 255, 64], (69, 198)),
++            ([64, 64, 255], (205, 135)),
++            ([0, 191, 191], (146, 205)),
++            ([191, 0, 191], (187, 58)),
++            ([191, 191, 0], (51, 121)),
++        ] {
++            assert_eq!(cell(rgb[0], rgb[1], rgb[2]), expected, "{rgb:?}");
++        }
++    }
++
++    #[test]
++    fn half_bin_boundaries_round_away_from_zero_before_applying_the_origin() {
++        assert_eq!(bin_coordinates(0.5 / 128.0, 0.0), (129, 128));
++        assert_eq!(bin_coordinates(-0.5 / 128.0, 0.0), (127, 128));
++        assert_eq!(bin_coordinates(0.0, 0.5 / 128.0), (128, 127));
++        assert_eq!(bin_coordinates(0.0, -0.5 / 128.0), (128, 129));
++        assert_eq!(bin_coordinates(1.5 / 128.0, 0.0), (130, 128));
++        assert_eq!(bin_coordinates(-1.5 / 128.0, 0.0), (126, 128));
++    }
++
++    #[test]
++    fn alpha_does_not_change_vectorscope_density() {
++        let mut opaque = Vectorscope::empty();
++        let mut transparent = Vectorscope::empty();
++        for _ in 0..10 {
++            opaque.add(&[255, 64, 64, 255]);
++            transparent.add(&[255, 64, 64, 0]);
++        }
++        assert_eq!(opaque.packed_le(), transparent.packed_le());
++    }
++
++    #[test]
++    fn complementary_targets_have_mirrored_coordinates() {
++        for (color, complement) in [
++            ([255, 64, 64], [0, 191, 191]),
++            ([64, 255, 64], [191, 0, 191]),
++            ([64, 64, 255], [191, 191, 0]),
++        ] {
++            let a = cell(color[0], color[1], color[2]);
++            let b = cell(complement[0], complement[1], complement[2]);
++            assert_eq!(a.0 + b.0, 256);
++            assert_eq!(a.1 + b.1, 256);
++        }
++    }
++
++    #[test]
++    fn sampled_narrow_image_counts_each_source_sample_once() {
++        let image = lightcraft_raster::Rgba8::from_fn(3, 1, |x, _| match x {
++            0 => [255, 0, 0, 0],
++            1 => [0, 255, 0, 127],
++            _ => [0, 0, 255, 255],
++        });
++        let (_, scope) = crate::waveform::Waveform::from_rgba8_with_vectorscope(&image);
++        let bytes = scope.packed_le();
++        assert_eq!(bytes.chunks_exact(4).map(|cell| u32::from_le_bytes(cell.try_into().unwrap()) as u64).sum::<u64>(), 3);
++        for rgb in [[255, 0, 0], [0, 255, 0], [0, 0, 255]] {
++            let (x, y) = cell(rgb[0], rgb[1], rgb[2]);
++            assert_eq!(density_at(&bytes, x, y), 1);
++        }
++    }
++
++    #[test]
++    fn shared_sampling_counts_exactly_the_samples_within_the_cap() {
++        let image = lightcraft_raster::Rgba8::filled(2048, 2048, [128, 128, 128, 0]);
++        let (_, scope) = crate::waveform::Waveform::from_rgba8_with_vectorscope(&image);
++        let bytes = scope.packed_le();
++        let total = bytes.chunks_exact(4).map(|cell| u32::from_le_bytes(cell.try_into().unwrap()) as u64).sum::<u64>();
++        assert_eq!(total, 1024 * 976);
++        assert!(total <= 1_000_000);
++        assert_eq!(density_at(&bytes, 128, 128), 1024 * 976);
++    }
++
++    #[test]
++    fn packed_grid_has_fixed_length_and_little_endian_counts() {
++        let mut scope = Vectorscope::empty();
++        for _ in 0..1_000_000 {
++            scope.add(&[128, 128, 128, 0]);
++        }
++        let bytes = scope.packed_le();
++        assert_eq!(bytes.len(), PACKED_BYTES);
++        assert_eq!(&bytes[(128 * SIDE + 128) * 4..][..4], &[0x40, 0x42, 0x0f, 0]);
++        let encoded = crate::base64_encode(&bytes);
++        assert_eq!(encoded.len(), 352_264);
++        assert!(encoded.ends_with("=="));
++        assert_eq!(crate::base64_decode(&encoded).as_deref(), Some(bytes.as_slice()));
++    }
++}
 diff --git a/crates/mcp/src/waveform.rs b/crates/mcp/src/waveform.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..4a2ba6963155a1cbf031e6a562d840b3e8a4db6c
+index 0000000000000000000000000000000000000000..c7a4e7e28cbeea8ff2cd33c617803fcce0380408
 --- /dev/null
 +++ b/crates/mcp/src/waveform.rs
-@@ -0,0 +1,224 @@
+@@ -0,0 +1,267 @@
 +//! Sample display-encoded RGB pixels into the shared Waveform and RGB Parade grid.
 +
 +use lightcraft_raster::Rgba8;
@@ -1847,7 +2051,18 @@ index 0000000000000000000000000000000000000000..4a2ba6963155a1cbf031e6a562d840b3
 +}
 +
 +impl Waveform {
++    #[cfg(test)]
 +    pub fn from_rgba8(image: &Rgba8) -> Self {
++        Self::sample_rgba8(image, None)
++    }
++
++    pub fn from_rgba8_with_vectorscope(image: &Rgba8) -> (Self, crate::vectorscope::Vectorscope) {
++        let mut vectorscope = crate::vectorscope::Vectorscope::empty();
++        let waveform = Self::sample_rgba8(image, Some(&mut vectorscope));
++        (waveform, vectorscope)
++    }
++
++    fn sample_rgba8(image: &Rgba8, mut vectorscope: Option<&mut crate::vectorscope::Vectorscope>) -> Self {
 +        let mut result = Self { cells: [0; CELLS] };
 +        if image.width == 0 || image.height == 0 {
 +            return result;
@@ -1860,6 +2075,9 @@ index 0000000000000000000000000000000000000000..4a2ba6963155a1cbf031e6a562d840b3
 +            for sample_x in 0..nx {
 +                let x = ((2 * sample_x + 1) * image.width) / (2 * nx);
 +                let pixel = image.get(x, y);
++                if let Some(scope) = vectorscope.as_deref_mut() {
++                    scope.add(&pixel);
++                }
 +                let column = if nx >= COLUMNS {
 +                    sample_x * COLUMNS / nx
 +                } else {
@@ -1907,6 +2125,7 @@ index 0000000000000000000000000000000000000000..4a2ba6963155a1cbf031e6a562d840b3
 +#[cfg(test)]
 +mod tests {
 +    use super::*;
++    use sha2::{Digest, Sha256};
 +
 +    #[test]
 +    fn channels_levels_and_horizontal_columns_are_independent() {
@@ -2046,6 +2265,34 @@ index 0000000000000000000000000000000000000000..4a2ba6963155a1cbf031e6a562d840b3
 +        cells[(3 * COLUMNS + 127) * LEVELS + 63] = u16::MAX;
 +        bump(&mut cells, 3, 127, 63);
 +        assert_eq!(cells[(3 * COLUMNS + 127) * LEVELS + 63], u16::MAX);
++    }
++
++    #[test]
++    fn shared_sampling_preserves_pre_vectorscope_waveform_cells() {
++        // Digests capture every RGBY cell from the pre-P3-1 managed implementation for these fixtures.
++        let fixtures = [
++            ("normal-width", Rgba8::from_fn(320, 90, |x, y| [
++                (x * 17 + y * 3) as u8, (x * 5 + y * 19) as u8, (x * 11 + y * 7) as u8, (x + y) as u8,
++            ]), "0ac37dc01bfc8112161d45b9cc3ed36bd36613f888257e9179f4d0c0a753bc46"),
++            ("narrow", Rgba8::from_fn(7, 19, |x, y| [
++                (x * 31 + y * 13) as u8, (x * 7 + y * 23) as u8, (x * 19 + y * 3) as u8, 255,
++            ]), "5d2c8f13f6f7304ab4f6d8de9f7fd0accded728b466302015361cb222cad5935"),
++            ("portrait", Rgba8::from_fn(90, 160, |x, y| [
++                (x * 5 + y * 11) as u8, (x * 17 + y * 3) as u8, (x * 7 + y * 13) as u8, 0,
++            ]), "4b1d743e4212c010e913182fca19be336e1ac5c7f80435892e3ee4582dd27704"),
++            ("landscape", Rgba8::from_fn(160, 90, |x, y| [
++                (x * 13 + y * 7) as u8, (x * 3 + y * 17) as u8, (x * 23 + y * 5) as u8, 128,
++            ]), "3d4ec9bce70014adeec8718519938f165adf7585254ae56002748e8205f54fa1"),
++            ("sampling-cap", Rgba8::from_fn(1024, 1024, |x, y| [
++                (x * 7 + y * 11) as u8, (x * 13 + y * 5) as u8, (x * 17 + y * 3) as u8, 255,
++            ]), "816c6604a5c2862c78e4ba16a9daf5d84aa3f97338b46a06cd71937e2cc84860"),
++        ];
++
++        for (name, image, expected) in fixtures {
++            let (waveform, _) = Waveform::from_rgba8_with_vectorscope(&image);
++            let digest = format!("{:x}", Sha256::digest(waveform.packed_le()));
++            assert_eq!(digest, expected, "{name}");
++        }
 +    }
 +}
 diff --git a/crates/pipeline/src/geometry.rs b/crates/pipeline/src/geometry.rs
