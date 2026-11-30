@@ -664,7 +664,7 @@
     "rgbParade": "RGB Parade",
     "rgbParadeGraph": "RGB Parade。左から赤、緑、青の波形です。横軸は画像位置、縦軸は信号レベルです。",
     "rgbParadeScale": "RGB Parade縦軸スケール",
-    "vectorscope": "ベクトルスコープ",
+    "vectorscope": "Vectorscope",
     "vectorscopeGraph": "ベクトルスコープ。横軸はCb、縦軸はCrです。",
     "vectorscopeScale": "ベクトルスコープ倍率",
     "histogramGraph": "RGBとY′のヒストグラム。横軸はsRGB 0から255です。",

@@ -169,7 +169,10 @@ it('offers RGB Parade on LightCraft without new previews and falls back to Histo
   expect(vi.mocked(rawApi.rawPreview)).toHaveBeenCalledTimes(previewCalls);
   act(() => { select.value = 'vectorscope'; select.dispatchEvent(new Event('change', { bubbles: true })); });
   await flush();
-  expect(host.querySelector('.vectorscope-graph')?.getAttribute('aria-label')).toContain('Vectorscope');
+  await act(async () => { await i18n.changeLanguage('ja'); });
+  expect([...select.options].at(-1)?.textContent).toBe('Vectorscope');
+  expect(host.querySelector('.vectorscope-graph')?.getAttribute('aria-label')).toBe('ベクトルスコープ。横軸はCb、縦軸はCrです。');
+  expect(host.querySelector('.histogram-scale-toggle')?.getAttribute('aria-label')).toBe('ベクトルスコープ倍率');
   expect(vi.mocked(rawApi.rawPreview)).toHaveBeenCalledTimes(previewCalls);
 
   developmentPolicy.engine = 'jpeg';
