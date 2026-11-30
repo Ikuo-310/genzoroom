@@ -1,0 +1,2239 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index fd19f6812655726ab8f6f32d8eee1778d9b0ba92..5e28fc471f1430d4b0b8faae6d613ea444f66e66 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -3885,6 +3885,7 @@ dependencies = [
+  "lightcraft-raster",
+  "log",
+  "serde_json",
++ "sha2",
+ ]
+ 
+ [[package]]
+diff --git a/crates/engine/src/cmd/develop.rs b/crates/engine/src/cmd/develop.rs
+index 5403ad6eb21555be07ce72fbdf4b2aa9f733e2eb..45bb9fe5ae1cb122cee88638c26392c7d8006f5b 100644
+--- a/crates/engine/src/cmd/develop.rs
++++ b/crates/engine/src/cmd/develop.rs
+@@ -112,6 +112,34 @@ fn wb_mode_ignores_its_numbers(mode: WbMode, info: &lightcraft_pipeline::SourceI
+     mode == WbMode::AsShot || (info.raw && !info.relative_wb && mode.preset().is_some())
+ }
+ 
++fn wb_candidate(s: &mut Session, id: PhotoId, point: Option<(f64, f64)>) -> std::result::Result<(f64, f64), String> {
++    let info = s.source_info(id);
++    let src = s.source_now(id, SourceLevel::Thumb).map_err(|e| e.to_string())?;
++    let (temp, tint) = if let Some((x, y)) = point {
++        if !x.is_finite() || !y.is_finite() || !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
++            return Err("invalid white balance point".into());
++        }
++        let settings = s.develop_of(id).unwrap_or_default();
++        // The picker samples the oriented source; the caller maps displayed coordinates into this space.
++        let oriented = src.oriented(settings.orientation);
++        let (cx, cy) = ((x * oriented.width as f64) as isize, (y * oriented.height as f64) as isize);
++        let mut average = [0.0f32; 3];
++        for dy in -2..=2 {
++            for dx in -2..=2 {
++                let color = oriented.get_clamped(cx + dx, cy + dy);
++                for channel in 0..3 {
++                    average[channel] += color[channel] / 25.0;
++                }
++            }
++        }
++        let patch = lightcraft_raster::Rgb32f::filled(4, 4, average);
++        lightcraft_pipeline::auto::auto_wb(&patch, &info)
++    } else {
++        lightcraft_pipeline::auto::auto_wb(&src, &info)
++    };
++    Ok((temp, tint))
++}
++
+ /// Bring a photo's settings onto the scale and mode a white balance partial names, so a one-field partial means
+ /// what it says (issue #2910, and its review). `None` when the partial needs no such preparation: it names both
+ /// numbers, neither, or a mode of its own. [`merge_settings_for_photo`] and `preset.apply` both start here, and
+@@ -598,26 +626,28 @@ pub fn specs() -> Vec<CommandSpec> {
+                 Ok(json!({"temp": t, "tint": tint}))
+             }
+         ),
++        cmd!("develop.wbCandidate", "Estimate White Balance", [], None, "{id, x?, y?} read-only candidate for the selected photo", has_active, |s, p| {
++            let id = p.get("id").and_then(Value::as_u64).map(PhotoId).ok_or_else(|| bad("develop.wbCandidate", "invalid photo id"))?;
++            if active(s, "develop.wbCandidate")? != id {
++                return Err(bad("develop.wbCandidate", "photo is not active"));
++            }
++            let point = match (p.get("x"), p.get("y")) {
++                (None, None) => None,
++                (Some(_), Some(_)) => Some((f64_req(p, "x", "develop.wbCandidate")?, f64_req(p, "y", "develop.wbCandidate")?)),
++                _ => return Err(bad("develop.wbCandidate", "both x and y are required")),
++            };
++            let (temp, tint) = wb_candidate(s, id, point).map_err(|e| bad("develop.wbCandidate", e))?;
++            let info = s.source_info(id);
++            Ok(json!({"mode": if point.is_some() { "custom" } else { "auto" },
++                "scale": if info.raw && !info.relative_wb { "kelvin" } else { "legacy" },
++                "temp": temp, "tint": tint}))
++        }),
+         cmd!("develop.wbPick", "White Balance Selector", [], Some("W"), "{x, y} normalized image coords of a neutral point", has_active, |s, p| {
+             let (x, y) = (f64_req(p, "x", "develop.wbPick")?, f64_req(p, "y", "develop.wbPick")?);
+             let id = active(s, "develop.wbPick")?;
+-            let src = s.source_now(id, SourceLevel::Thumb).map_err(|e| bad("develop.wbPick", e))?;
+             let info = s.source_info(id);
+-            let d = s.develop_of(id).unwrap_or_default();
+-            // Sample a small neighbourhood in the oriented source.
+-            let o = src.oriented(d.orientation);
+-            let (cx, cy) = ((x.clamp(0.0, 1.0) * o.width as f64) as isize, (y.clamp(0.0, 1.0) * o.height as f64) as isize);
+-            let mut acc = [0.0f32; 3];
+-            for dy in -2..=2 {
+-                for dx in -2..=2 {
+-                    let c = o.get_clamped(cx + dx, cy + dy);
+-                    for i in 0..3 {
+-                        acc[i] += c[i] / 25.0;
+-                    }
+-                }
+-            }
+-            let patch = lightcraft_raster::Rgb32f::filled(4, 4, acc);
+-            let (t, tint) = lightcraft_pipeline::auto::auto_wb(&patch, &info);
++            let (t, tint) = wb_candidate(s, id, Some((x.clamp(0.0, 1.0), y.clamp(0.0, 1.0))))
++                .map_err(|e| bad("develop.wbPick", e))?;
+             edit(s, "develop.wbPick", "White Balance", |d| {
+                 lightcraft_pipeline::local::normalize_wb(d, &info);
+                 d.wb.mode = WbMode::Custom;
+diff --git a/crates/engine/src/lib.rs b/crates/engine/src/lib.rs
+index 53077f95c62e4332b61e58b5eb794bcd66de2948..0cd4d8cbfd7cdd852c80cd508eb2292419947e7a 100644
+--- a/crates/engine/src/lib.rs
++++ b/crates/engine/src/lib.rs
+@@ -947,6 +947,34 @@ impl Session {
+         self.selection.active.filter(|id| self.catalog.photo(*id).is_some())
+     }
+ 
++    /// Permanently forget one inactive photo in a disposable, non-persistent session.
++    pub fn retire_headless_photo(&mut self, id: PhotoId) -> Result<()> {
++        if self.library.is_some() {
++            return Err(EngineError::Other("photo retirement requires a transient session".into()));
++        }
++        if self.catalog.photo(id).is_none() {
++            return Err(EngineError::Other(format!("no such photo {}", id.0)));
++        }
++        if self.active() == Some(id) || self.selection.ids.contains(&id) {
++            return Err(EngineError::Other("cannot retire a selected photo".into()));
++        }
++        if self.interaction.is_some() {
++            return Err(EngineError::Other("cannot retire during an interaction".into()));
++        }
++        let op = self.catalog.delete_photos_permanently_ops(&[id]);
++        self.apply_through(op, Catalog::apply)?;
++        self.media.forget(id);
++        self.undo.clear();
++        self.redo.clear();
++        self.pending_log.clear();
++        self.journal.clear();
++        self.before.remove(&id);
++        self.selection.ids.retain(|photo| *photo != id);
++        self.selection.active = self.selection.active.filter(|photo| *photo != id);
++        self.previous_active = self.previous_active.filter(|photo| *photo != id);
++        Ok(())
++    }
++
+     pub fn develop_of(&self, id: PhotoId) -> Option<Arc<DevelopSettings>> {
+         self.catalog.photo(id).map(|p| p.develop.clone())
+     }
+diff --git a/crates/engine/src/media/quick.rs b/crates/engine/src/media/quick.rs
+index f7163b069322c239488aca24d1bc09c48f0eb2b9..768e2b49b2c3e260cafc751826af5cac1f4b39df 100644
+--- a/crates/engine/src/media/quick.rs
++++ b/crates/engine/src/media/quick.rs
+@@ -80,7 +80,7 @@ impl QuickJob {
+         };
+         let rendered = |image: Rgba8| {
+             let histogram = Histogram::of_srgb8(&image);
+-            Ok(Rendered { image, histogram, deep: None })
++            Ok(Rendered { frame: None, image, histogram, deep: None })
+         };
+         for (cache, k) in &self.cached {
+             if let Some(img) = cache.get(*k) {
+diff --git a/crates/engine/src/media/render.rs b/crates/engine/src/media/render.rs
+index bd8ee5292f08b345aa6386687a9f9b6d28b615af..93ded21346832607634447f1f5428946c0e7a3ea 100644
+--- a/crates/engine/src/media/render.rs
++++ b/crates/engine/src/media/render.rs
+@@ -285,7 +285,7 @@ impl RenderJob {
+                 photo: self.photo,
+                 level: self.level,
+                 key: self.key,
+-                rendered: Ok(Rendered { image, histogram, deep: None }),
++                rendered: Ok(Rendered { frame: None, image, histogram, deep: None }),
+                 gpu_fallback: None,
+                 loaded: None,
+                 quick: Some(QuickSource::Cached),
+@@ -304,7 +304,7 @@ impl RenderJob {
+                 photo: self.photo,
+                 level: self.level,
+                 key: self.key,
+-                rendered: Ok(Rendered { image, histogram, deep: None }),
++                rendered: Ok(Rendered { frame: None, image, histogram, deep: None }),
+                 gpu_fallback: None,
+                 loaded: None,
+                 quick: None,
+@@ -325,7 +325,7 @@ impl RenderJob {
+                 photo: self.photo,
+                 level: self.level,
+                 key: self.key,
+-                rendered: Ok(Rendered { image, histogram, deep: None }),
++                rendered: Ok(Rendered { frame: None, image, histogram, deep: None }),
+                 gpu_fallback: None,
+                 loaded: None,
+                 quick: None,
+@@ -369,6 +369,7 @@ impl RenderJob {
+                             level: self.level,
+                             key: self.key,
+                             rendered: Ok(Rendered {
++                                frame: None,
+                                 image: lightcraft_raster::Rgba8 { width: 0, height: 0, data: Vec::new() },
+                                 histogram,
+                                 deep: None,
+diff --git a/crates/engine/src/slide_title.rs b/crates/engine/src/slide_title.rs
+index 0acda876d12743f07c6028586373a9fadcc99d53..68e18236fb4cecb8f92e3d325b3bfa2c0fbf026e 100644
+--- a/crates/engine/src/slide_title.rs
++++ b/crates/engine/src/slide_title.rs
+@@ -358,7 +358,7 @@ impl TitleCompose {
+             photo: lightcraft_catalog::PhotoId(0),
+             level: crate::media::SourceLevel::Preview,
+             key: self.key(),
+-            rendered: Ok(lightcraft_pipeline::Rendered { image, histogram, deep: None }),
++            rendered: Ok(lightcraft_pipeline::Rendered { frame: None, image, histogram, deep: None }),
+             loaded: None,
+             quick: None,
+             display: None,
+diff --git a/crates/engine/src/tests.rs b/crates/engine/src/tests.rs
+index 632814334d82d4f0af3600d6c792c0d75ee7e7c6..e40dd5ff580dbab8a7a116ef46dc216d0067b328 100644
+--- a/crates/engine/src/tests.rs
++++ b/crates/engine/src/tests.rs
+@@ -499,6 +499,19 @@ fn masks_crop_and_render() {
+     s.execute("develop.wbPick", &json!({"x": 0.5, "y": 0.5})).unwrap();
+ }
+ 
++#[test]
++fn white_balance_candidate_is_read_only_and_bound_to_the_active_photo() {
++    let mut s = demo();
++    let id = s.active().unwrap();
++    let before = serde_json::to_value(s.develop_of(id).unwrap()).unwrap();
++    let candidate = s.execute("develop.wbCandidate", &json!({"id": id.0, "x": 0.5, "y": 0.5})).unwrap();
++    assert_eq!(candidate["mode"], "custom");
++    assert!(candidate["temp"].as_f64().is_some_and(|v| v.is_finite()));
++    assert!(candidate["tint"].as_f64().is_some_and(|v| v.is_finite()));
++    assert_eq!(serde_json::to_value(s.develop_of(id).unwrap()).unwrap(), before);
++    assert!(s.execute("develop.wbCandidate", &json!({"id": id.0, "x": 1.1, "y": 0.5})).is_err());
++}
++
+ /// Auto applies to every selected photo, not only the highlighted one (#2184).
+ #[test]
+ fn auto_applies_to_every_selected_photo() {
+diff --git a/crates/gpu/src/render.rs b/crates/gpu/src/render.rs
+index 4d658c3ca076c2bddf1c9413baf0ec337d771267..3aaa37a3a5f1716c6281d2e582678ff1635780bd 100644
+--- a/crates/gpu/src/render.rs
++++ b/crates/gpu/src/render.rs
+@@ -917,7 +917,7 @@ pub fn render(
+     if let Some(k) = plan.keep {
+         image = image.crop(k.x, k.y, k.w, k.h);
+     }
+-    Some(Output::Image(Rendered { image, histogram, deep: None }))
++    Some(Output::Image(Rendered { frame: Some(plan.frame.clone()), image, histogram, deep: None }))
+ }
+ 
+ /// The finished float output `out` (three words per pixel) read back as the CPU's float render
+@@ -947,7 +947,7 @@ fn read_deep(cx: &mut Cx<'_>, out: &Buf, plan: &Plan<'_>, req: &RenderRequest) -
+         fail(FailKind::Blank, "the GPU result is entirely black; rendering it on the CPU to be sure".into());
+         return None;
+     }
+-    Some(Rendered { image, histogram, deep: Some(deep) })
++    Some(Rendered { frame: Some(plan.frame.clone()), image, histogram, deep: Some(deep) })
+ }
+ 
+ /// The finished output `out` (`w × h` packed RGBA8) as a texture on the device, with its
+diff --git a/crates/mcp/Cargo.toml b/crates/mcp/Cargo.toml
+index b05dae56ff5fccab298fc6dee10239ddd47ed4b9..2de01852f042f6d57040223c2e9764fdd4618fc1 100644
+--- a/crates/mcp/Cargo.toml
++++ b/crates/mcp/Cargo.toml
+@@ -13,4 +13,5 @@ lightcraft-engine = { workspace = true }
+ lightcraft-codecs = { workspace = true }
+ lightcraft-raster = { workspace = true }
+ serde_json = { workspace = true }
++sha2 = { workspace = true }
+ log = { workspace = true }
+diff --git a/crates/mcp/src/headless.rs b/crates/mcp/src/headless.rs
+index 11de914173043a86ea701ee0f9d55a89e92f2add..d59a783c5d0325fbd574802c0ce679553c4145ea 100644
+--- a/crates/mcp/src/headless.rs
++++ b/crates/mcp/src/headless.rs
+@@ -1,7 +1,8 @@
+ //! An in-process [`Session`] that answers the control-channel methods the MCP tools use, so the
+ //! MCP server (and the CLI) work without a window.
+ 
+-use std::path::Path;
++use std::collections::{HashMap, HashSet, VecDeque};
++use std::path::{Path, PathBuf};
+ 
+ use lightcraft_engine::Session;
+ use lightcraft_engine::catalog::PhotoId;
+@@ -14,6 +15,11 @@ use crate::backend::{Backend, ProgressHook};
+ pub struct Headless {
+     pub session: Session,
+     progress: Option<ProgressHook>,
++    resident_order: VecDeque<PhotoId>,
++    released: HashSet<PhotoId>,
++    resolved_paths: HashMap<PhotoId, (String, PathBuf)>,
++    #[cfg(test)]
++    force_cache_pressure: bool,
+ }
+ 
+ impl Drop for Headless {
+@@ -38,7 +44,13 @@ impl Default for Headless {
+ 
+ impl Headless {
+     pub fn new(session: Session) -> Self {
+-        Self { session, progress: None }
++        let resident_order = session.catalog.photos().map(|photo| photo.id).collect();
++        Self { session, progress: None, resident_order, released: HashSet::new(), resolved_paths: HashMap::new(), #[cfg(test)] force_cache_pressure: false }
++    }
++
++    #[cfg(test)]
++    pub(crate) fn force_cache_pressure(&mut self) {
++        self.force_cache_pressure = true;
+     }
+ 
+     /// A headless session with the procedurally generated demo library.
+@@ -47,6 +59,150 @@ impl Headless {
+         Self::new(session.with_default_sam3_model().with_default_slide_templates())
+     }
+ 
++    fn touch(&mut self, id: PhotoId) {
++        self.resident_order.retain(|resident| *resident != id);
++        self.resident_order.push_back(id);
++        self.released.remove(&id);
++        self.remember_path(id);
++    }
++
++    fn remember_path(&mut self, id: PhotoId) {
++        let path = self.session.catalog.photo(id).and_then(|photo| match &photo.source {
++            lightcraft_engine::catalog::Source::File { path } => Some(path.clone()),
++            lightcraft_engine::catalog::Source::Demo { .. } => None,
++        });
++        let Some(path) = path else {
++            self.resolved_paths.remove(&id);
++            return;
++        };
++        if self.resolved_paths.get(&id).is_some_and(|(source, _)| source == &path) {
++            return;
++        }
++        match std::fs::canonicalize(&path) {
++            Ok(resolved) => {
++                self.resolved_paths.insert(id, (path, resolved));
++            }
++            Err(_) => {
++                self.resolved_paths.remove(&id);
++            }
++        }
++    }
++
++    fn resident_path(paths: &mut HashMap<PhotoId, (String, PathBuf)>, id: PhotoId, path: &str, cache_success: bool) -> PathBuf {
++        if cache_success && let Some((source, resolved)) = paths.get(&id) && source == path {
++            return resolved.clone();
++        }
++        match std::fs::canonicalize(path) {
++            Ok(resolved) => {
++                if cache_success {
++                    paths.insert(id, (path.to_owned(), resolved.clone()));
++                }
++                resolved
++            }
++            Err(_) => Path::new(path).to_path_buf(),
++        }
++    }
++
++    fn record_import(&mut self, result: &Value) {
++        for id in ["imported", "restored"].into_iter().flat_map(|key| result[key].as_array().into_iter().flatten()).filter_map(Value::as_u64) {
++            self.touch(PhotoId(id));
++        }
++    }
++
++    fn cache_pressure(&self) -> bool {
++        #[cfg(test)]
++        if self.force_cache_pressure {
++            return true;
++        }
++        let memory = self.session.memory_report();
++        memory.cache_budget > 0 && memory.engine_bytes >= memory.cache_budget
++    }
++
++    fn import_with_eviction(&mut self, params: &Value) -> Result<Value, String> {
++        if self.session.library.is_some() {
++            return Err("resident replacement requires a transient session".into());
++        }
++        let path = match params.get("paths") {
++            Some(Value::Array(paths)) if paths.len() == 1 => paths[0].as_str().map(str::to_owned),
++            Some(Value::String(path)) => Some(path.clone()),
++            _ => None,
++        }
++        .ok_or("give one `path` or a single-item `paths`")?;
++        let paths = expand_paths(&[path]);
++        let Some(path) = paths.first() else {
++            return Err("no photo found".into());
++        };
++
++        let mut retired = Vec::new();
++        let requested_resolved = std::fs::canonicalize(path).ok();
++        let requested_path = requested_resolved.clone().unwrap_or_else(|| Path::new(path).to_path_buf());
++        let mut already_resident = None;
++        let mut retargeted_source = false;
++        let resolved_paths = &mut self.resolved_paths;
++        for photo in self.session.catalog.photos() {
++            let lightcraft_engine::catalog::Source::File { path: source } = &photo.source else { continue };
++            // A successful request can use the path captured for this resident; failed resolution
++            // keeps the old per-path fallback so missing files retain their established behavior.
++            let resolved = Self::resident_path(resolved_paths, photo.id, source, requested_resolved.is_some());
++            if requested_resolved.is_some() && source == path && resolved != requested_path {
++                retargeted_source = true;
++            }
++            if resolved == requested_path {
++                already_resident = Some(photo.id);
++                break;
++            }
++        }
++        if let Some(photo_id) = already_resident {
++            self.touch(photo_id);
++            return Ok(json!({"status": "ok", "importedIds": [photo_id.0], "retiredIds": [], "error": null}));
++        }
++        if self.cache_pressure() {
++            let candidate = self.resident_order.iter().copied().find(|id| {
++                self.released.contains(id) && !self.session.selection.ids.contains(id) && self.session.active() != Some(*id)
++            });
++            let Some(candidate) = candidate else {
++                return Ok(json!({"status": "rejected", "importedIds": [], "retiredIds": [],
++                    "error": "cache pressure has no released inactive photo"}));
++            };
++            if let Err(error) = self.session.retire_headless_photo(candidate) {
++                return Ok(json!({"status": "unknown", "importedIds": [], "retiredIds": retired, "unknownId": candidate.0,
++                    "error": error.to_string()}));
++            }
++            self.resident_order.retain(|id| *id != candidate);
++            self.released.remove(&candidate);
++            self.resolved_paths.remove(&candidate);
++            retired.push(candidate.0);
++        }
++
++        // The Catalog also treats the stored spelling as identity; import the new referent under
++        // its resolved path when a symlink was retargeted, rather than reusing the old entry.
++        let import_path = if retargeted_source { requested_path.to_string_lossy().into_owned() } else { path.clone() };
++        match self.session.execute("library.import", &json!({"paths": [import_path]})) {
++            Ok(report) => {
++                self.record_import(&report);
++                let imported: Vec<u64> = ["imported", "restored"]
++                    .into_iter()
++                    .flat_map(|key| report[key].as_array().into_iter().flatten())
++                    .filter_map(Value::as_u64)
++                    .collect();
++                let failed = report["failed"].as_array().is_some_and(|items| !items.is_empty());
++                let duplicate = report["duplicates"].as_array().is_some_and(|items| !items.is_empty());
++                let status = match (failed, retired.is_empty(), imported.is_empty(), duplicate) {
++                    (true, true, true, _) => "rejected",
++                    (true, _, _, _) | (false, false, true, _) => "partial_failure",
++                    (false, true, true, true) => "rejected",
++                    _ => "ok",
++                };
++                let error = failed.then(|| report["failed"].clone());
++                let error_code = duplicate.then_some("duplicate_source");
++                Ok(json!({"status": status, "importedIds": imported, "retiredIds": retired,
++                    "error": error, "errorCode": error_code}))
++            }
++            Err(error) => Ok(json!({"status": if retired.is_empty() { "rejected" } else { "partial_failure" },
++                "importedIds": [], "retiredIds": retired, "error": error.to_string()})),
++        }
++    }
++
+     fn photo_or_active(&self, p: &Value) -> Result<PhotoId, String> {
+         p.get("id").and_then(Value::as_u64).map(PhotoId).or(self.session.active()).ok_or_else(|| "no photo (import one or pass `id`)".to_string())
+     }
+@@ -123,13 +279,53 @@ impl Backend for Headless {
+     fn call(&mut self, method: &str, params: Value) -> Result<Value, String> {
+         let p = if params.is_null() { json!({}) } else { params };
+         match method {
++            "headless.releasePhoto" => {
++                if self.session.library.is_some() {
++                    return Err("photo release requires a transient session".into());
++                }
++                let id = p.get("id").and_then(Value::as_u64).ok_or("missing or invalid `id`")?;
++                let id = PhotoId(id);
++                if self.session.catalog.photo(id).is_none() {
++                    return Err(format!("no such photo {}", id.0));
++                }
++                if self.session.interaction.is_some() {
++                    return Err("cannot release during an interaction".into());
++                }
++                // A closed document can leave its photo selected; release clears that stale headless selection.
++                self.session.selection.ids.retain(|selected| *selected != id);
++                self.session.selection.active = self.session.selection.active.filter(|selected| *selected != id);
++                self.session.previous_active = self.session.previous_active.filter(|selected| *selected != id);
++                self.released.insert(id);
++                Ok(json!({"released": id.0}))
++            }
++            "headless.importWithEviction" => self.import_with_eviction(&p),
++            "headless.retirePhoto" => {
++                let id = p.get("id").and_then(Value::as_u64).ok_or("missing or invalid `id`")?;
++                self.session.retire_headless_photo(PhotoId(id)).map_err(|e| e.to_string())?;
++                self.resident_order.retain(|resident| resident.0 != id);
++                self.released.remove(&PhotoId(id));
++                self.resolved_paths.remove(&PhotoId(id));
++                Ok(json!({"retired": id}))
++            }
+             "engine.execute" | "ui.menu.invoke" | "command" => {
+                 let id = p.get("command").or(p.get("id")).and_then(Value::as_str).ok_or("missing `command`")?;
+                 let params = p.get("params").cloned().filter(|v| !v.is_null()).unwrap_or(json!({}));
+                 if id == "app.export" {
+                     return self.export(&params);
+                 }
+-                self.session.execute(id, &params).map_err(|e| e.to_string())
++                let result = self.session.execute(id, &params).map_err(|e| e.to_string())?;
++                if id == "library.import" {
++                    self.record_import(&result);
++                } else if id == "library.select" {
++                    let selected = self.session.selection.ids.clone();
++                    for id in selected {
++                        self.touch(id);
++                    }
++                    if let Some(active) = self.session.active() {
++                        self.touch(active);
++                    }
++                }
++                Ok(result)
+             }
+             "engine.commands" => {
+                 let mut v: Vec<Value> = self.session.commands().into_iter().map(|c| serde_json::to_value(c).unwrap_or_default()).collect();
+@@ -139,15 +335,227 @@ impl Backend for Headless {
+                 Ok(Value::Array(v))
+             }
+             "ui.render" => {
+-                let img = self.render(&p, 1600)?;
+-                match p.get("path").and_then(Value::as_str) {
+-                    Some(path) => {
+-                        self.session.check_write_target(path)?;
+-                        write_image(Path::new(path), &img, 92)?;
+-                        Ok(json!({"path": path, "width": img.width, "height": img.height}))
++                if p.get("include_frame").is_some_and(|v| !v.is_boolean()) {
++                    return Err("invalid include_frame".into());
++                }
++                if p.get("crop_edit").is_some_and(|v| !v.is_boolean()) {
++                    return Err("invalid crop_edit".into());
++                }
++                if p.get("before").is_some_and(|v| !v.is_boolean()) {
++                    return Err("invalid before".into());
++                }
++                let before = p.get("before").and_then(Value::as_bool).unwrap_or(false);
++                let sharpen_preview = match p.get("sharpen_preview") {
++                    None => None,
++                    Some(Value::String(mode)) => Some(match mode.as_str() {
++                        "grayscale" => (mode.as_str(), lightcraft_engine::pipeline::Overlay::Grayscale),
++                        "detail" => (mode.as_str(), lightcraft_engine::pipeline::Overlay::SharpenDetail),
++                        "mask" => (mode.as_str(), lightcraft_engine::pipeline::Overlay::SharpenMask),
++                        _ => return Err("invalid sharpen_preview".into()),
++                    }),
++                    Some(_) => return Err("invalid sharpen_preview".into()),
++                };
++                if sharpen_preview.is_some() && (before || p.get("crop_edit") == Some(&json!(true)) || p.get("point_color_range_index").is_some()) {
++                    return Err("sharpen_preview_after_only".into());
++                }
++                let point_color_range_index = match p.get("point_color_range_index") {
++                    None => None,
++                    Some(value) => Some(value.as_u64().filter(|index| *index <= 7)
++                        .ok_or("invalid point_color_range_index")? as u8),
++                };
++                if point_color_range_index.is_some()
++                    && (before || p.get("crop_edit") == Some(&json!(true)))
++                {
++                    return Err("point_color_range_after_only".into());
++                }
++                let quality = match p.get("quality").and_then(Value::as_str).unwrap_or("full") {
++                    "draft" => lightcraft_engine::pipeline::Quality::Draft,
++                    "full" => lightcraft_engine::pipeline::Quality::Full,
++                    _ => return Err("invalid quality".into()),
++                };
++                let id = self.photo_or_active(&p)?;
++                let photo = self.session.catalog.photo(id).ok_or("no such photo")?;
++                let original = (photo.width as usize, photo.height as usize);
++                let source = id.0.to_string();
++                let before_settings = before.then(|| self.session.before_settings(photo));
++                let size = p.get("size").or(p.get("longEdge")).and_then(Value::as_u64).unwrap_or(1600).clamp(16, 16384) as usize;
++                if before && p.get("crop_edit") == Some(&json!(true)) {
++                    return Err("crop_edit_before_unsupported".into());
++                }
++                let apply_crop = p.get("crop_edit") != Some(&json!(true));
++                let mut job = self.session.render_job(id, size, size, before, apply_crop).ok_or("no such photo")?;
++                if let Some((_, overlay)) = sharpen_preview {
++                    job = job.with_overlay(overlay);
++                }
++                if let Some(index) = point_color_range_index {
++                    if !job.settings.section_enabled("color")
++                        || index as usize >= job.settings.point_colors.len()
++                    {
++                        return Err("invalid point_color_range_index".into());
+                     }
+-                    None => Ok(json!({"width": img.width, "height": img.height})),
++                    job = job.with_overlay(lightcraft_engine::pipeline::Overlay::PointColorRange(index));
++                }
++                if quality == lightcraft_engine::pipeline::Quality::Draft {
++                    job = job.draft();
++                }
++                let render = job.run();
++                self.session.accept(&render);
++                let rendered = render.rendered?;
++                let histogram = rendered.histogram;
++                let img = rendered.image;
++                let mut result = json!({"width": img.width, "height": img.height});
++                if p.get("genzoroom_waveform") == Some(&json!(true))
++                    && p.get("crop_edit") != Some(&json!(true))
++                    && sharpen_preview.is_none()
++                    && point_color_range_index.is_none()
++                {
++                    let (waveform, vectorscope) = crate::waveform::Waveform::from_rgba8_with_vectorscope(&img);
++                    let packed = crate::base64_encode(&waveform.packed_le());
++                    result["_genzoroom_waveform"] = json!(packed);
++                    result["_genzoroom_vectorscope"] = json!(crate::base64_encode(&vectorscope.packed_le()));
++                }
++                result["histogram"] = json!({
++                    "r": histogram.r,
++                    "g": histogram.g,
++                    "b": histogram.b,
++                    "luma": histogram.luma,
++                    "samples": histogram.total,
++                });
++                result["kind"] = json!(if before { "before" } else { "after" });
++                result["quality"] = json!(if quality == lightcraft_engine::pipeline::Quality::Draft { "draft" } else { "full" });
++                if let Some((mode, _)) = sharpen_preview {
++                    result["sharpenPreview"] = json!(mode);
++                }
++                if let Some(index) = point_color_range_index {
++                    result["pointColorRangeIndex"] = json!(index);
++                }
++                if p.get("crop_edit") == Some(&json!(true)) {
++                    result["cropEdit"] = json!(true);
++                }
++                if p.get("include_frame") == Some(&json!(true)) {
++                    let frame = rendered.frame.as_ref().ok_or("preview_geometry_unavailable")?;
++                    result["frame"] = crate::preview::frame_metadata(frame, original, &source, img.width, img.height)?;
++                }
++                if before {
++                    let settings = before_settings.ok_or("before_settings_unavailable")?;
++                    result["beforeFingerprint"] = json!(format!("{:016x}", settings.hash64()));
++                    result["geometry"] = json!({"crop": settings.crop, "orientation": settings.orientation});
++                }
++                if let Some(path) = p.get("path").and_then(Value::as_str) {
++                    self.session.check_write_target(path)?;
++                    write_image(Path::new(path), &img, 92)?;
++                    result["path"] = json!(path);
++                }
++                Ok(result)
++            }
++            "ui.region" => {
++                let id = p.get("id").and_then(Value::as_u64).map(PhotoId).ok_or("invalid region photo id")?;
++                let target = p.get("target").and_then(Value::as_object).ok_or("invalid region target")?;
++                let kind = target.get("kind").and_then(Value::as_str).ok_or("invalid region kind")?;
++                let before = match kind {
++                    "before" => true,
++                    "after" => false,
++                    _ => return Err("invalid region kind".into()),
++                };
++                let quality = target.get("quality").and_then(Value::as_str).ok_or("invalid region quality")?;
++                let draft = match quality {
++                    "draft" => true,
++                    "full" => false,
++                    _ => return Err("invalid region quality".into()),
++                };
++                let operation = p.get("operation").and_then(Value::as_str).ok_or("invalid region operation")?;
++                let point_color_range_index = match p.get("point_color_range_index") {
++                    None => None,
++                    Some(value) => Some(value.as_u64().filter(|index| *index <= 7)
++                        .ok_or("invalid point_color_range_index")? as u8),
++                };
++                if point_color_range_index.is_some() && before {
++                    return Err("point_color_range_after_only".into());
++                }
++                let photo = self.session.catalog.photo(id).ok_or("no such photo")?.clone();
++                let settings = if before { self.session.before_settings(&photo) } else { (*photo.develop).clone() };
++                let frame = lightcraft_engine::pipeline::geometry::Frame::with_lens(
++                    photo.width.max(1) as usize,
++                    photo.height.max(1) as usize,
++                    &settings,
++                    true,
++                    photo.embedded_lens.as_ref(),
++                );
++                let native = frame.native_size_at(photo.width.max(1) as usize, photo.height.max(1) as usize).ok_or("preview_geometry_unavailable")?;
++                let source = id.0.to_string();
++                let (full_w, full_h) = if operation == "plan" {
++                    let long =
++                        target.get("desiredLongEdge").and_then(Value::as_f64).ok_or("invalid region size")?.round().clamp(1.0, 65536.0) as usize;
++                    frame.fit(long.min(native.0.max(native.1).round().max(1.0) as usize), long.min(native.0.max(native.1).round().max(1.0) as usize))
++                } else {
++                    let width = target.get("fullWidth").and_then(Value::as_u64).ok_or("invalid region size")? as usize;
++                    let height = target.get("fullHeight").and_then(Value::as_u64).ok_or("invalid region size")? as usize;
++                    if width == 0 || height == 0 || width > 65536 || height > 65536 {
++                        return Err("invalid region size".into());
++                    }
++                    (width, height)
++                };
++                let full_geometry = crate::preview::frame_metadata(&frame, (photo.width as usize, photo.height as usize), &source, full_w, full_h)?;
++                if full_geometry["geometryId"] != target["geometryId"] {
++                    return Err("preview_geometry_mismatch".into());
++                }
++                if operation == "plan" {
++                    if point_color_range_index.is_some() {
++                        return Err("point_color_range_plan_unsupported".into());
++                    }
++                    return Ok(json!({"kind":kind,"quality":quality,"geometryId":target["geometryId"],
++                        "nativeWidth":native.0.round().max(1.0) as u64,"nativeHeight":native.1.round().max(1.0) as u64,
++                        "fullWidth":full_w,"fullHeight":full_h}));
++                }
++                if operation != "render" {
++                    return Err("invalid region operation".into());
++                }
++                let window = target.get("window").and_then(Value::as_object).ok_or("invalid region window")?;
++                let read = |key: &str| window.get(key).and_then(Value::as_u64).map(|v| v as usize).ok_or("invalid region window");
++                let requested = lightcraft_engine::pipeline::PixelWindow { x: read("x")?, y: read("y")?, w: read("w")?, h: read("h")? };
++                let mut job = if before {
++                    self.session.region_job_before(id, full_w, full_h, requested, true)
++                } else {
++                    self.session.region_job(id, full_w, full_h, requested, true)
++                }
++                .ok_or("region_unavailable")?;
++                if let Some(index) = point_color_range_index {
++                    if !job.settings.section_enabled("color")
++                        || index as usize >= job.settings.point_colors.len()
++                    {
++                        return Err("invalid point_color_range_index".into());
++                    }
++                    job = job.with_overlay(lightcraft_engine::pipeline::Overlay::PointColorRange(index));
++                }
++                if draft {
++                    job = job.draft();
++                }
++                let quality = if draft { "draft" } else { "full" };
++                let render = job.run();
++                self.session.accept(&render);
++                let rendered = render.rendered?;
++                let img = rendered.image;
++                let view = rendered.frame.as_ref().and_then(|frame| frame.view).ok_or("preview_geometry_unavailable")?;
++                if view.x.round() as usize != requested.x
++                    || view.y.round() as usize != requested.y
++                    || view.full_w.round() as usize != full_w
++                    || view.full_h.round() as usize != full_h
++                    || img.width != requested.w
++                    || img.height != requested.h
++                {
++                    return Err("preview_geometry_mismatch".into());
++                }
++                let mut response = json!({"kind":kind,"quality":quality,"geometryId":target["geometryId"],
++                    "fullWidth":full_w,"fullHeight":full_h,
++                    "window":{"x":requested.x,"y":requested.y,"w":img.width,"h":img.height},
++                    "width":img.width,"height":img.height});
++                if let Some(index) = point_color_range_index {
++                    response["pointColorRangeIndex"] = json!(index);
+                 }
++                let path = p.get("path").and_then(Value::as_str).ok_or("missing region output path")?;
++                self.session.check_write_target(path)?;
++                write_image(Path::new(path), &img, 92)?;
++                Ok(json!(response))
+             }
+             "app.export" => self.export(&p),
+             m if m.starts_with("ui.") || m == "app.quit" => {
+diff --git a/crates/mcp/src/lib.rs b/crates/mcp/src/lib.rs
+index 4f9251bcba216893241308d83f9f92ea8fc8e204..b443f2705ab6836926fa406e53a97b3252e0b864 100644
+--- a/crates/mcp/src/lib.rs
++++ b/crates/mcp/src/lib.rs
+@@ -19,8 +19,11 @@
+ mod backend;
+ mod base64;
+ mod headless;
++mod preview;
+ mod server;
+ mod tools;
++mod waveform;
++mod vectorscope;
+ 
+ pub use backend::{Backend, ProgressHook, Remote};
+ pub use base64::{base64_decode, base64_encode};
+diff --git a/crates/mcp/src/preview.rs b/crates/mcp/src/preview.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..89d6d8b87d87bd80a979421bbb2f37368c2bbd94
+--- /dev/null
++++ b/crates/mcp/src/preview.rs
+@@ -0,0 +1,101 @@
++//! Geometry of the rendered Whole image.
++use lightcraft_engine::pipeline::geometry::Frame;
++use serde_json::{Value, json};
++use sha2::{Digest, Sha256};
++
++const GEOMETRY_DESCRIPTOR_CONTRACT: u64 = 2;
++const GEOMETRY_SUBPIXELS_PER_PIXEL: f64 = 256.0;
++
++fn canonical_crop(frame: &Frame, original: (usize, usize)) -> (Value, f64) {
++    let (grid_w, grid_h) = if frame.orient.swaps_axes() { (original.1, original.0) } else { original };
++    let scale_x = grid_w as f64 * GEOMETRY_SUBPIXELS_PER_PIXEL;
++    let scale_y = grid_h as f64 * GEOMETRY_SUBPIXELS_PER_PIXEL;
++    let mut crop = frame.crop;
++    // Frame's constrained crop uses pixel-space tolerances; normalize subpixel solver noise across proxies.
++    let x0 = (crop.rect.x0 * scale_x).round() / scale_x;
++    let x1 = (crop.rect.x1 * scale_x).round() / scale_x;
++    if x0 < x1 {
++        crop.rect.x0 = x0;
++        crop.rect.x1 = x1;
++    }
++    let y0 = (crop.rect.y0 * scale_y).round() / scale_y;
++    let y1 = (crop.rect.y1 * scale_y).round() / scale_y;
++    if y0 < y1 {
++        crop.rect.y0 = y0;
++        crop.rect.y1 = y1;
++    }
++    let native_aspect = (crop.rect.width() * grid_w as f64) / (crop.rect.height() * grid_h as f64);
++    (json!(crop), native_aspect)
++}
++
++pub(crate) fn frame_metadata(frame: &Frame, original: (usize, usize), source: &str, width: usize, height: usize) -> Result<Value, &'static str> {
++    let (native_w, native_h) = frame.native_size_at(original.0, original.1).ok_or("preview_geometry_unavailable")?;
++    let (crop, native_aspect) = canonical_crop(frame, original);
++    let sampling_aspect = frame.aspect();
++    let mut coordinates = vec![frame.ow, frame.oh, frame.crop.angle, frame.crop.rect.x0, frame.crop.rect.y0, frame.crop.rect.x1, frame.crop.rect.y1];
++    if let Some(warp) = &frame.warp {
++        coordinates.extend([warp.w, warp.h, warp.k1, warp.lens_dist]);
++        coordinates.extend(warp.ca);
++        coordinates.extend(warp.persp.0);
++        if let Some(lens) = &warp.lens {
++            if let Some(lens_warp) = &lens.warp {
++                coordinates.extend([lens_warp.center.x, lens_warp.center.y, lens_warp.radius]);
++                coordinates.extend(lens_warp.planes.iter().flatten().copied());
++            }
++            for stage in lens.stages.iter().flatten() {
++                coordinates.extend([stage.center.x, stage.center.y, stage.radius]);
++                coordinates.extend(stage.planes.iter().flatten().copied());
++            }
++        }
++    }
++    if !sampling_aspect.is_finite()
++        || sampling_aspect <= 0.0
++        || !native_aspect.is_finite()
++        || native_aspect <= 0.0
++        || width == 0
++        || height == 0
++        || frame.src_w == 0
++        || frame.src_h == 0
++        || frame.fit(width, height) != (width, height)
++        || coordinates.iter().any(|value| !value.is_finite())
++    {
++        return Err("preview_geometry_mismatch");
++    }
++
++    // Gain-only vignetting does not move coordinates and must not invalidate the geometry identity.
++    let warp = frame.warp.as_ref().filter(|warp| warp.moves_pixels()).map(|warp| {
++        let mut lens = warp.lens;
++        if let Some(lens) = &mut lens {
++            lens.vignette = None;
++        }
++        json!({
++            "perspective": warp.persp,
++            "k1": warp.k1,
++            "ca": warp.ca,
++            "lens": if warp.lens_dist == 0.0 { None } else { lens },
++            "lensDist": warp.lens_dist
++        })
++    });
++    // Sampling dimensions validate this frame; canonical identity uses original-grid geometry.
++    let descriptor = json!({
++        "contract": GEOMETRY_DESCRIPTOR_CONTRACT,
++        "source": source,
++        "original": [original.0, original.1],
++        "nativeAspect": native_aspect,
++        "orientation": frame.orient,
++        "crop": crop,
++        "flip": [frame.flip_h, frame.flip_v],
++        "warp": warp
++    });
++    let bytes = serde_json::to_vec(&descriptor).map_err(|_| "preview_geometry_unavailable")?;
++    let geometry_id = format!("{:x}", Sha256::digest(bytes));
++    Ok(json!({
++        "geometryId": geometry_id,
++        "nativeWidth": native_w.round().max(1.0) as u64,
++        "nativeHeight": native_h.round().max(1.0) as u64,
++        "aspect": sampling_aspect,
++        "fullWidth": width,
++        "fullHeight": height,
++        "window": null
++    }))
++}
+diff --git a/crates/mcp/src/region_schema.json b/crates/mcp/src/region_schema.json
+new file mode 100644
+index 0000000000000000000000000000000000000000..6b3a5371dfef3a3337a7fbe2afc68414d77e403d
+--- /dev/null
++++ b/crates/mcp/src/region_schema.json
+@@ -0,0 +1,38 @@
++{
++  "$defs": {
++    "frameRequest": {
++      "type": "object",
++      "additionalProperties": false,
++      "required": ["kind", "quality", "geometryId", "desiredLongEdge"],
++      "properties": {
++        "kind": {"type": "string", "enum": ["after", "before"]},
++        "quality": {"type": "string", "enum": ["draft", "full"]},
++        "geometryId": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
++        "desiredLongEdge": {"type": "number", "exclusiveMinimum": 0, "maximum": 65536}
++      }
++    },
++    "request": {
++      "type": "object",
++      "additionalProperties": false,
++      "required": ["kind", "quality", "geometryId", "fullWidth", "fullHeight", "window"],
++      "properties": {
++        "kind": {"type": "string", "enum": ["after", "before"]},
++        "quality": {"type": "string", "enum": ["draft", "full"]},
++        "geometryId": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
++        "fullWidth": {"type": "integer", "minimum": 1, "maximum": 65536},
++        "fullHeight": {"type": "integer", "minimum": 1, "maximum": 65536},
++        "window": {
++          "type": "object",
++          "additionalProperties": false,
++          "required": ["x", "y", "w", "h"],
++          "properties": {
++            "x": {"type": "integer", "minimum": 0, "maximum": 65535},
++            "y": {"type": "integer", "minimum": 0, "maximum": 65535},
++            "w": {"type": "integer", "minimum": 1, "maximum": 2048},
++            "h": {"type": "integer", "minimum": 1, "maximum": 2048}
++          }
++        }
++      }
++    }
++  }
++}
+diff --git a/crates/mcp/src/tests.rs b/crates/mcp/src/tests.rs
+index 7cc61a31863f15eff39e41516926d4ee4fb62f3c..c3c34893d116489b4649c15b1c7e0364be32dbc2 100644
+--- a/crates/mcp/src/tests.rs
++++ b/crates/mcp/src/tests.rs
+@@ -13,6 +13,316 @@ fn server() -> Server {
+     Server::new(Box::new(Headless::demo()))
+ }
+ 
++#[test]
++fn headless_photo_retirement_keeps_other_photo_and_drops_history_references() {
++    let mut headless = Headless::demo();
++    let ids: Vec<_> = headless.session.catalog.photos().map(|photo| photo.id).take(2).collect();
++    let retired = ids[0];
++    let kept = ids[1];
++    assert!(headless.session.retire_headless_photo(lightcraft_engine::catalog::PhotoId(u64::MAX)).is_err());
++    headless.session.execute("library.select", &json!({"ids": [retired.0], "active": retired.0})).unwrap();
++    assert!(headless.session.retire_headless_photo(retired).is_err(), "the active photo is refused");
++    assert!(headless.session.catalog.photo(retired).is_some());
++    headless.session.execute("library.select", &json!({"ids": [kept.0], "active": kept.0})).unwrap();
++    let kept_photo = headless.session.catalog.photo(kept).unwrap().clone();
++    headless.session.before.insert(kept, kept_photo.develop.clone());
++    headless.session.before.insert(retired, kept_photo.develop.clone());
++
++    headless.session.retire_headless_photo(retired).unwrap();
++
++    assert!(headless.session.catalog.photo(retired).is_none());
++    assert_eq!(headless.session.catalog.photo(kept).unwrap().develop, kept_photo.develop);
++    assert_eq!(headless.session.catalog.photo(kept).unwrap().history, kept_photo.history);
++    assert!(headless.session.before.contains_key(&kept));
++    assert!(!headless.session.before.contains_key(&retired));
++    assert!(headless.session.undo.is_empty());
++    assert!(headless.session.redo.is_empty());
++    assert!(headless.session.journal.is_empty());
++    assert!(headless.session.drain_log().is_empty());
++    assert!(headless.session.retire_headless_photo(retired).is_err());
++}
++
++#[test]
++fn headless_import_replaces_only_released_least_recent_photo() {
++    let base = std::env::temp_dir().join(format!("lc-mcp-resident-p2-3-{}", std::process::id()));
++    let _ = std::fs::remove_dir_all(&base);
++    std::fs::create_dir_all(&base).unwrap();
++    for (index, name) in ["A", "B", "C", "D", "E", "F"].into_iter().enumerate() {
++        let image = lightcraft_raster::Rgba8 { width: 12, height: 8, data: vec![[80 + index as u8, 120, 160, 255]; 96] };
++        let png = lightcraft_codecs::encode_png(&lightcraft_codecs::EncodeImage::rgba8(&image), &lightcraft_codecs::EncodeMeta::default()).unwrap();
++        std::fs::write(base.join(format!("{name}.png")), png).unwrap();
++    }
++    let mut headless = Headless::new(lightcraft_engine::Session::new().with_fs());
++    let import = |headless: &mut Headless, name: &str| {
++        headless.call("headless.importWithEviction", json!({"paths": [base.join(format!("{name}.png")).to_string_lossy()]})).unwrap()
++    };
++    let a = import(&mut headless, "A")["importedIds"][0].as_u64().unwrap();
++    let b = import(&mut headless, "B")["importedIds"][0].as_u64().unwrap();
++    let duplicate = import(&mut headless, "A");
++    assert_eq!(duplicate["status"], "ok");
++    assert_eq!(duplicate["importedIds"], json!([a]), "a resident Import request returns the existing photo ID");
++    assert!(duplicate["retiredIds"].as_array().unwrap().is_empty(), "a resident reimport request must not evict another photo");
++    assert_eq!(headless.session.catalog.photos().count(), 2);
++
++    for id in [a, b, a] {
++        headless.call("engine.execute", json!({"command": "library.select", "params": {"ids": [id], "active": id}})).unwrap();
++    }
++    headless.call("headless.releasePhoto", json!({"id": a})).unwrap();
++    assert_eq!(headless.session.active(), None, "release clears selection left by the closed headless document");
++    headless.call("engine.execute", json!({"command": "library.select", "params": {"ids": [a], "active": a}})).unwrap();
++    headless.call("headless.releasePhoto", json!({"id": b})).unwrap();
++    headless.force_cache_pressure();
++    let c_result = import(&mut headless, "C");
++    assert_eq!(c_result["status"], "ok");
++    assert_eq!(c_result["retiredIds"], json!([b]));
++    let c = c_result["importedIds"][0].as_u64().unwrap();
++    assert!(headless.session.catalog.photo(lightcraft_engine::catalog::PhotoId(a)).is_some(), "the recently selected photo remains resident");
++    assert!(headless.session.catalog.photo(lightcraft_engine::catalog::PhotoId(b)).is_none());
++
++    headless.call("engine.execute", json!({"command": "library.select", "params": {"ids": [c], "active": c}})).unwrap();
++    headless.call("headless.releasePhoto", json!({"id": a})).unwrap();
++    let d_result = import(&mut headless, "D");
++    assert_eq!(d_result["retiredIds"], json!([a]));
++    let d = d_result["importedIds"][0].as_u64().unwrap();
++    assert!(headless.session.catalog.photo(lightcraft_engine::catalog::PhotoId(a)).is_none());
++
++    headless.call("engine.execute", json!({"command": "library.select", "params": {"ids": [d], "active": d}})).unwrap();
++    headless.call("headless.releasePhoto", json!({"id": c})).unwrap();
++    let e_result = import(&mut headless, "E");
++    assert_eq!(e_result["retiredIds"], json!([c]));
++    let e = e_result["importedIds"][0].as_u64().unwrap();
++    headless.call("engine.execute", json!({"command": "library.select", "params": {"ids": [e], "active": e}})).unwrap();
++    headless.call("headless.releasePhoto", json!({"id": d})).unwrap();
++    let a_again = import(&mut headless, "A");
++    assert_eq!(a_again["retiredIds"], json!([d]));
++    let a_again = a_again["importedIds"][0].as_u64().unwrap();
++    assert_ne!(a_again, a, "a reimported photo receives a fresh id");
++    assert_eq!(headless.session.catalog.photos().count(), 2);
++    let no_candidate = import(&mut headless, "F");
++    assert_eq!(no_candidate["status"], "rejected");
++    assert!(no_candidate["retiredIds"].as_array().unwrap().is_empty());
++    assert_eq!(headless.session.catalog.photos().count(), 2);
++    let _ = std::fs::remove_dir_all(&base);
++}
++
++#[test]
++fn headless_resident_replacement_refuses_persistent_libraries() {
++    let dir = std::env::temp_dir().join(format!("lc-mcp-resident-persistent-{}", std::process::id()));
++    let _ = std::fs::remove_dir_all(&dir);
++    let mut headless = Headless::new(lightcraft_engine::Session::new());
++    headless.session.open_library(&dir, false).unwrap();
++    assert!(headless.call("headless.releasePhoto", json!({"id": 1})).unwrap_err().contains("transient"));
++    assert!(headless.call("headless.importWithEviction", json!({})).unwrap_err().contains("transient"));
++    headless.session.close_library().unwrap();
++    let _ = std::fs::remove_dir_all(dir);
++}
++
++#[test]
++fn headless_import_does_not_apply_a_fixed_resident_count() {
++    let base = std::env::temp_dir().join(format!("lc-mcp-resident-unbounded-{}", std::process::id()));
++    let _ = std::fs::remove_dir_all(&base);
++    std::fs::create_dir_all(&base).unwrap();
++    for index in 0..6u8 {
++        let image = lightcraft_raster::Rgba8 { width: 12, height: 8, data: vec![[80 + index, 120, 160, 255]; 96] };
++        let png = lightcraft_codecs::encode_png(&lightcraft_codecs::EncodeImage::rgba8(&image), &lightcraft_codecs::EncodeMeta::default()).unwrap();
++        std::fs::write(base.join(format!("{index}.png")), png).unwrap();
++    }
++    let mut headless = Headless::new(lightcraft_engine::Session::new().with_fs());
++    for index in 0..6 {
++        let result = headless.call("headless.importWithEviction", json!({"paths": [base.join(format!("{index}.png")).to_string_lossy()]})).unwrap();
++        assert_eq!(result["status"], "ok");
++        assert!(result["retiredIds"].as_array().unwrap().is_empty());
++    }
++    assert_eq!(headless.session.catalog.photos().count(), 6);
++    let _ = std::fs::remove_dir_all(base);
++}
++
++#[test]
++fn headless_import_reuses_canonical_paths_and_keeps_missing_path_fallback() {
++    let current = std::env::current_dir().unwrap();
++    let relative_base = std::path::PathBuf::from(format!(".tmp-fs03-paths-{}", std::process::id()));
++    let base = current.join(&relative_base);
++    let _ = std::fs::remove_dir_all(&base);
++    std::fs::create_dir_all(base.join("nested")).unwrap();
++    for (name, color) in [("A", 80), ("B", 100)] {
++        let image = lightcraft_raster::Rgba8 { width: 12, height: 8, data: vec![[color, 120, 160, 255]; 96] };
++        let png = lightcraft_codecs::encode_png(&lightcraft_codecs::EncodeImage::rgba8(&image), &lightcraft_codecs::EncodeMeta::default()).unwrap();
++        std::fs::write(base.join(format!("{name}.png")), png).unwrap();
++    }
++
++    let mut headless = Headless::new(lightcraft_engine::Session::new().with_fs());
++    let first = headless
++        .call("headless.importWithEviction", json!({"paths": [relative_base.join("A.png").to_string_lossy()]}))
++        .unwrap();
++    let a = first["importedIds"][0].as_u64().unwrap();
++    let alias = base.join("nested/../A.png");
++    let duplicate = headless.call("headless.importWithEviction", json!({"paths": [alias.to_string_lossy()]})).unwrap();
++    assert_eq!(duplicate["status"], "ok");
++    assert_eq!(duplicate["importedIds"], json!([a]));
++    assert_eq!(headless.session.catalog.photos().count(), 1, "relative and normalized aliases reuse one Catalog photo");
++
++    let b_path = base.join("B.png");
++    let b_result = headless.call("headless.importWithEviction", json!({"paths": [b_path.to_string_lossy()]})).unwrap();
++    let b = b_result["importedIds"][0].as_u64().unwrap();
++    assert_ne!(a, b, "different files remain distinct");
++    std::fs::remove_file(&b_path).unwrap();
++    let missing = headless.call("headless.importWithEviction", json!({"paths": [b_path.to_string_lossy()]})).unwrap();
++    assert_eq!(missing["status"], "ok", "canonicalize failure keeps the existing literal-path fallback");
++    assert_eq!(missing["importedIds"], json!([b]));
++
++    headless.call("headless.retirePhoto", json!({"id": a})).unwrap();
++    let a_again = headless
++        .call("headless.importWithEviction", json!({"paths": [relative_base.join("A.png").to_string_lossy()]}))
++        .unwrap();
++    assert_eq!(a_again["status"], "ok");
++    assert_ne!(a_again["importedIds"][0].as_u64().unwrap(), a, "retired path metadata cannot shadow a fresh PhotoId");
++    let _ = std::fs::remove_dir_all(&base);
++}
++
++#[test]
++fn headless_import_does_not_reuse_a_retargeted_symlink_identity() {
++    let base = std::env::temp_dir().join(format!("lc-mcp-fs03-symlink-{}", std::process::id()));
++    let _ = std::fs::remove_dir_all(&base);
++    std::fs::create_dir_all(&base).unwrap();
++    for (name, color) in [("A", 80), ("B", 100), ("C", 120)] {
++        let image = lightcraft_raster::Rgba8 { width: 12, height: 8, data: vec![[color, 120, 160, 255]; 96] };
++        let png = lightcraft_codecs::encode_png(&lightcraft_codecs::EncodeImage::rgba8(&image), &lightcraft_codecs::EncodeMeta::default()).unwrap();
++        std::fs::write(base.join(format!("{name}.png")), png).unwrap();
++    }
++    let link = base.join("current.png");
++    #[cfg(windows)]
++    let create_link = |target: &std::path::Path| std::os::windows::fs::symlink_file(target, &link);
++    #[cfg(unix)]
++    let create_link = |target: &std::path::Path| std::os::unix::fs::symlink(target, &link);
++    #[cfg(not(any(windows, unix)))]
++    let create_link = |_target: &std::path::Path| Err(std::io::ErrorKind::Unsupported.into());
++
++    if let Err(error) = create_link(&base.join("A.png")) {
++        eprintln!("symlink test skipped: {error}");
++        let _ = std::fs::remove_dir_all(&base);
++        return;
++    }
++    let mut headless = Headless::new(lightcraft_engine::Session::new().with_fs());
++    let import_link = |headless: &mut Headless| {
++        headless.call("headless.importWithEviction", json!({"paths": [link.to_string_lossy()]})).unwrap()
++    };
++    let a = import_link(&mut headless)["importedIds"][0].as_u64().unwrap();
++    std::fs::remove_file(&link).unwrap();
++    create_link(&base.join("B.png")).unwrap();
++    let b_result = import_link(&mut headless);
++    assert_eq!(b_result["status"], "ok", "a changed link target is imported under its resolved source path");
++    let b = b_result["importedIds"][0].as_u64().unwrap();
++    assert_ne!(a, b, "a stale canonical path must not return the old photo ID");
++    assert_eq!(import_link(&mut headless)["importedIds"], json!([b]), "an unchanged link target reuses its resident");
++
++    std::fs::remove_file(&link).unwrap();
++    create_link(&base.join("C.png")).unwrap();
++    let c_result = import_link(&mut headless);
++    assert_eq!(c_result["status"], "ok");
++    let c = c_result["importedIds"][0].as_u64().unwrap();
++    assert_ne!(c, b);
++    assert_eq!(headless.session.catalog.photos().count(), 3);
++    let _ = std::fs::remove_dir_all(&base);
++}
++
++#[test]
++fn headless_import_retires_released_photo_only_after_real_cache_pressure() {
++    struct RestoreMemoryBudget(usize);
++    impl Drop for RestoreMemoryBudget {
++        fn drop(&mut self) {
++            // app.memoryBudget is process-wide, so this test must not affect later sessions.
++            lightcraft_engine::memory::set_budget(self.0);
++        }
++    }
++
++    let base = std::env::temp_dir().join(format!("lc-mcp-resident-pressure-{}", std::process::id()));
++    let _ = std::fs::remove_dir_all(&base);
++    std::fs::create_dir_all(&base).unwrap();
++    let large = lightcraft_raster::Rgba8 { width: 2048, height: 2048, data: vec![[80, 120, 160, 255]; 2048 * 2048] };
++    let b_image = lightcraft_raster::Rgba8 { width: 12, height: 8, data: vec![[80, 120, 160, 255]; 96] };
++    let c_image = lightcraft_raster::Rgba8 { width: 12, height: 8, data: vec![[90, 120, 160, 255]; 96] };
++    let d_image = lightcraft_raster::Rgba8 { width: 12, height: 8, data: vec![[100, 120, 160, 255]; 96] };
++    for (name, image) in [("A", &large), ("B", &b_image), ("C", &c_image), ("D", &d_image)] {
++        let png = lightcraft_codecs::encode_png(&lightcraft_codecs::EncodeImage::rgba8(image), &lightcraft_codecs::EncodeMeta::default()).unwrap();
++        std::fs::write(base.join(format!("{name}.png")), png).unwrap();
++    }
++
++    let previous_budget = lightcraft_engine::memory::budget();
++    let _restore_budget = RestoreMemoryBudget(previous_budget);
++    let mut headless = Headless::new(lightcraft_engine::Session::new().with_fs());
++    let budget = headless.call("engine.execute", json!({"command": "app.memoryBudget", "params": {"mb": 64}})).unwrap();
++    assert_eq!(budget["budget"], json!(64 * 1024 * 1024));
++    assert_eq!(budget["cacheBudget"], json!(32 * 1024 * 1024));
++
++    let import = |headless: &mut Headless, name: &str| {
++        headless.call("headless.importWithEviction", json!({"paths": [base.join(format!("{name}.png")).to_string_lossy()]})).unwrap()
++    };
++    let a_result = import(&mut headless, "A");
++    assert_eq!(a_result["status"], "ok");
++    assert!(a_result["retiredIds"].as_array().unwrap().is_empty());
++    let a = a_result["importedIds"][0].as_u64().unwrap();
++    let b_result = import(&mut headless, "B");
++    assert_eq!(b_result["status"], "ok");
++    assert!(b_result["retiredIds"].as_array().unwrap().is_empty());
++    let b = b_result["importedIds"][0].as_u64().unwrap();
++    let before_preview = headless.call("engine.execute", json!({"command": "library.memory"})).unwrap();
++    assert!(
++        before_preview["engineBytes"].as_u64().unwrap() < before_preview["cacheBudget"].as_u64().unwrap(),
++        "imports unexpectedly reached cache pressure: {before_preview}"
++    );
++    let c_result = import(&mut headless, "C");
++    assert_eq!(c_result["status"], "ok", "below-budget import should not retire a resident: {c_result}");
++    assert!(c_result["retiredIds"].as_array().unwrap().is_empty());
++    let c = c_result["importedIds"][0].as_u64().unwrap();
++
++    headless.call("engine.execute", json!({"command": "library.select", "params": {"ids": [b], "active": b}})).unwrap();
++    let preview = headless.call("ui.render", json!({"id": a, "size": 2048})).unwrap();
++    assert_eq!(preview["width"], json!(2048));
++    assert_eq!(preview["height"], json!(2048));
++    let pressure = headless.call("engine.execute", json!({"command": "library.memory"})).unwrap();
++    assert!(
++        pressure["engineBytes"].as_u64().unwrap() >= pressure["cacheBudget"].as_u64().unwrap(),
++        "fixture did not reach real cache pressure: {pressure}"
++    );
++    assert_eq!(headless.session.active(), Some(lightcraft_engine::catalog::PhotoId(b)));
++    assert!(headless.session.selection.ids.contains(&lightcraft_engine::catalog::PhotoId(b)));
++
++    let no_candidate = import(&mut headless, "D");
++    assert_eq!(no_candidate["status"], "rejected");
++    assert!(no_candidate["retiredIds"].as_array().unwrap().is_empty());
++    assert!(no_candidate["importedIds"].as_array().unwrap().is_empty());
++    assert!(headless.session.catalog.photo(lightcraft_engine::catalog::PhotoId(a)).is_some());
++    assert!(headless.session.catalog.photo(lightcraft_engine::catalog::PhotoId(b)).is_some());
++    assert!(headless.session.catalog.photo(lightcraft_engine::catalog::PhotoId(c)).is_some());
++
++    headless.call("headless.releasePhoto", json!({"id": a})).unwrap();
++    headless.call("headless.releasePhoto", json!({"id": b})).unwrap();
++    // Re-select through Engine to verify an already released active photo is still protected.
++    headless.session.execute("library.select", &json!({"ids": [b], "active": b})).unwrap();
++    assert_eq!(headless.session.active(), Some(lightcraft_engine::catalog::PhotoId(b)));
++    assert!(headless.session.selection.ids.contains(&lightcraft_engine::catalog::PhotoId(b)));
++    let d_result = import(&mut headless, "D");
++    assert_eq!(d_result["status"], "ok");
++    assert_eq!(d_result["retiredIds"], json!([a]));
++    let d = d_result["importedIds"][0].as_u64().unwrap();
++    assert!(headless.session.catalog.photo(lightcraft_engine::catalog::PhotoId(a)).is_none());
++    assert!(headless.session.catalog.photo(lightcraft_engine::catalog::PhotoId(b)).is_some());
++    assert!(headless.session.catalog.photo(lightcraft_engine::catalog::PhotoId(c)).is_some());
++    assert!(headless.session.catalog.photo(lightcraft_engine::catalog::PhotoId(d)).is_some());
++
++    let a_again = import(&mut headless, "A");
++    assert_eq!(a_again["status"], "ok");
++    assert!(a_again["retiredIds"].as_array().unwrap().is_empty());
++    let a_again = a_again["importedIds"][0].as_u64().unwrap();
++    assert_ne!(a_again, a);
++    assert!(headless.session.catalog.photo(lightcraft_engine::catalog::PhotoId(a_again)).is_some());
++    assert!(headless.session.catalog.photo(lightcraft_engine::catalog::PhotoId(b)).is_some());
++    headless.call("engine.execute", json!({"command": "library.select", "params": {"ids": [b], "active": b}})).unwrap();
++    assert_eq!(headless.session.active(), Some(lightcraft_engine::catalog::PhotoId(b)));
++    assert!(headless.session.selection.ids.contains(&lightcraft_engine::catalog::PhotoId(b)));
++    let _ = std::fs::remove_dir_all(base);
++}
++
+ fn rpc(s: &mut Server, id: u64, method: &str, params: Value) -> Value {
+     let line = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string();
+     let reply = s.handle_line(&line).expect("reply");
+@@ -79,6 +389,27 @@ fn tools_list_has_helpers_and_every_command() {
+     assert!(r["result"]["tools"].as_array().unwrap().iter().all(|t| !t["name"].as_str().unwrap().starts_with("cmd_")));
+ }
+ 
++#[test]
++fn wb_candidate_tool_is_read_only_and_echoes_the_pick_identity() {
++    let mut b = Headless::demo();
++    let photo = b.session.active().unwrap();
++    let before = serde_json::to_value(b.session.develop_of(photo).unwrap()).unwrap();
++    let id = photo.0;
++    let request = json!({"id":id.to_string(),"wb_contract":1,"operation":"pick",
++        "settingsFingerprint":"a".repeat(64),"requestId":"b".repeat(32),
++        "frame":{"kind":"after","geometryId":"c".repeat(64),"maxSide":512,"quality":"full","x":0.5,"y":0.5}});
++    let result = call_tool(&mut b, "estimate_white_balance", &request);
++    assert!(!result.is_error, "{result:?}");
++    let value = result.structured.unwrap();
++    assert_eq!(value["identity"], request);
++    assert_eq!(value["candidate"]["mode"], "custom");
++    assert_eq!(serde_json::to_value(b.session.develop_of(photo).unwrap()).unwrap(), before);
++    let invalid = json!({"id":id.to_string(),"wb_contract":1,"operation":"pick",
++        "settingsFingerprint":"a".repeat(64),"requestId":"b".repeat(32),
++        "frame":{"kind":"after","geometryId":"c".repeat(64),"maxSide":512,"quality":"full","x":1.1,"y":0.5}});
++    assert!(call_tool(&mut b, "estimate_white_balance", &invalid).is_error);
++}
++
+ /// The `import` helper passes the copy options through: a folder template files the copy.
+ #[test]
+ fn import_tool_copies_with_a_folder_template() {
+@@ -421,6 +752,12 @@ fn core_tools_have_hints_and_reject_unknown_keys() {
+             assert!(r["error"]["message"].as_str().unwrap().contains("misspelled"), "{r}");
+         }
+         let preview = tools.iter().find(|t| t["name"] == "render_preview").unwrap();
++        assert_eq!(preview["_meta"]["genzoroom.histogramContract"], 1);
++        assert_eq!(preview["_meta"]["genzoroom.waveformContract"], 2);
++        assert_eq!(preview["_meta"]["genzoroom.vectorscopeContract"], 1);
++        assert_eq!(preview["inputSchema"]["properties"]["point_color_range_index"],
++            json!({"type":"integer","minimum":0,"maximum":7,
++                "description":"Visualize the selected Point Color range (After only; requires Color enabled)"}));
+         assert_eq!(preview["annotations"]["readOnlyHint"], true);
+         assert!(preview["inputSchema"]["properties"].get("path").is_none());
+         let writer = tools.iter().find(|t| t["name"] == "render_photo").unwrap();
+@@ -602,3 +939,231 @@ fn render_and_screenshot_pngs_go_through_a_private_folder() {
+         folders.push(dir);
+     }
+ }
++
++#[test]
++fn whole_frame_metadata_matches_png_and_legacy_render() {
++    let mut h = Headless::demo();
++    let id = h.session.active().unwrap().0;
++    let legacy = call_tool(&mut h, "render_photo", &json!({"id": id, "size": 64, "_genzoroom_waveform": true}));
++    assert!(!legacy.is_error, "{legacy:?}");
++    assert_eq!(legacy.content.len(), 2);
++    let legacy_meta: Value = serde_json::from_str(legacy.content[1]["text"].as_str().unwrap()).unwrap();
++    assert!(legacy_meta.get("frame").is_none());
++    assert!(valid_sdr_histogram(&legacy_meta["histogram"]));
++    let result = call_tool(&mut h, "render_photo", &json!({"id": id, "size": 64, "include_frame": true}));
++    assert!(!result.is_error, "{result:?}");
++    let meta: Value = serde_json::from_str(result.content[1]["text"].as_str().unwrap()).unwrap();
++    let (encoded, mime) = result.image().unwrap();
++    assert_eq!(mime, "image/png");
++    let bytes = crate::base64::base64_decode(encoded).unwrap();
++    assert_eq!(&bytes[..8], b"\x89PNG\r\n\x1a\n");
++    let width = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
++    let height = u32::from_be_bytes(bytes[20..24].try_into().unwrap());
++    assert_eq!(meta["width"], width);
++    assert_eq!(meta["height"], height);
++    assert_eq!(meta["frame"]["fullWidth"], width);
++    assert_eq!(meta["frame"]["fullHeight"], height);
++    assert_eq!(meta["frame"]["window"], Value::Null);
++    assert_eq!(meta["frame"]["geometryId"].as_str().unwrap().len(), 64);
++    let preview = call_tool(&mut h, "render_preview", &json!({"id": id, "max_side": 64, "include_frame": true}));
++    assert!(!preview.is_error, "{preview:?}");
++    let preview_meta: Value = serde_json::from_str(preview.content[1]["text"].as_str().unwrap()).unwrap();
++    assert_eq!(preview_meta["frame"]["geometryId"], meta["frame"]["geometryId"]);
++    assert!(valid_sdr_histogram(&preview_meta["histogram"]));
++    assert_waveform_matches_png(&preview);
++    assert_eq!(call_tool(&mut h, "render_preview", &json!({"id": id, "max_side": 64, "format": "jpeg"})).content.len(), 2);
++    assert!(call_tool(&mut h, "render_preview", &json!({"id": u64::MAX, "max_side": 64})).is_error);
++}
++
++#[test]
++fn whole_preview_reports_before_after_and_actual_quality() {
++    let mut h = Headless::demo();
++    let id = h.session.active().unwrap().0;
++    let before = call_tool(&mut h, "render_preview", &json!({"id":id,"max_side":64,"include_frame":true,"before":true,"quality":"draft"}));
++    assert!(!before.is_error, "{before:?}");
++    let before_meta: Value = serde_json::from_str(before.content[1]["text"].as_str().unwrap()).unwrap();
++    assert_eq!(before_meta["kind"], "before");
++    assert_eq!(before_meta["quality"], "draft");
++    assert!(valid_sdr_histogram(&before_meta["histogram"]));
++    assert!(before_meta["beforeFingerprint"].as_str().is_some());
++    assert_eq!(before_meta["frame"]["fullWidth"], before_meta["width"]);
++    assert_waveform_matches_png(&before);
++    h.session.execute("develop.set", &json!({"values":{"light.exposure":1.0}})).unwrap();
++    let after = call_tool(&mut h, "render_preview", &json!({"id":id,"max_side":64,"include_frame":true,"quality":"full"}));
++    assert!(!after.is_error, "{after:?}");
++    let after_meta: Value = serde_json::from_str(after.content[1]["text"].as_str().unwrap()).unwrap();
++    assert_eq!(after_meta["kind"], "after");
++    assert_eq!(after_meta["quality"], "full");
++    assert!(valid_sdr_histogram(&after_meta["histogram"]));
++    assert_eq!(after_meta["frame"]["window"], Value::Null);
++    assert_ne!(before.image().unwrap().0, after.image().unwrap().0);
++    assert_waveform_matches_png(&after);
++
++    for (is_before, quality) in [(true, "full"), (false, "draft")] {
++        let result = call_tool(&mut h, "render_preview", &json!({"id":id,"max_side":64,"before":is_before,"quality":quality}));
++        assert!(!result.is_error, "{result:?}");
++        let meta: Value = serde_json::from_str(result.content[1]["text"].as_str().unwrap()).unwrap();
++        assert_eq!(meta["kind"], if is_before { "before" } else { "after" });
++        assert_eq!(meta["quality"], quality);
++        assert!(valid_sdr_histogram(&meta["histogram"]));
++        assert_waveform_matches_png(&result);
++    }
++}
++
++fn valid_sdr_histogram(histogram: &Value) -> bool {
++    ["r", "g", "b", "luma"].into_iter().all(|channel| {
++        histogram[channel].as_array().is_some_and(|bins| {
++            bins.len() == 256 && bins.iter().all(Value::is_u64)
++        })
++    }) && histogram["samples"].as_u64().is_some_and(|samples| samples > 0)
++}
++
++fn assert_waveform_matches_png(result: &crate::ToolResult) {
++    assert!(!result.is_error, "{result:?}");
++    assert_eq!(result.content.len(), 4);
++    assert_eq!(result.content[0]["mimeType"], "image/png");
++    assert_eq!(result.content[1]["type"], "text");
++    let metadata: Value = serde_json::from_str(result.content[1]["text"].as_str().unwrap()).unwrap();
++    assert!(metadata.get("_genzoroom_waveform").is_none());
++    assert_eq!(result.content[2]["type"], "text");
++    let text = result.content[2]["text"].as_str().unwrap();
++    let encoded = text.strip_prefix("genzoroom-waveform-v2:").unwrap();
++    assert_eq!(encoded.len(), 87_384);
++    assert!(encoded.ends_with("=="));
++    let data = crate::base64::base64_decode(encoded).unwrap();
++    assert_eq!(data.len(), crate::waveform::PACKED_BYTES);
++    let png = crate::base64::base64_decode(result.content[0]["data"].as_str().unwrap()).unwrap();
++    let decoded = lightcraft_codecs::decode(&png, lightcraft_codecs::DecodeOptions::default()).unwrap().to_srgb8();
++    assert_eq!(data, crate::waveform::Waveform::from_rgba8(&decoded).packed_le());
++    let text = result.content[3]["text"].as_str().unwrap();
++    let encoded = text.strip_prefix("genzoroom-vectorscope-v1:").unwrap();
++    assert_eq!(encoded.len(), 352_264);
++    assert!(encoded.ends_with("=="));
++    let data = crate::base64::base64_decode(encoded).unwrap();
++    assert_eq!(data.len(), crate::vectorscope::PACKED_BYTES);
++    let (_, expected_vectorscope) = crate::waveform::Waveform::from_rgba8_with_vectorscope(&decoded);
++    assert_eq!(data, expected_vectorscope.packed_le());
++}
++
++#[test]
++fn point_color_range_preview_is_explicit_and_read_only() {
++    let mut h = Headless::demo();
++    let id = h.session.active().unwrap().0;
++    let settings = json!({"point_colors":[
++        {"lum":0.5,"chroma":0.1,"hue":30.0},
++        {"lum":0.6,"chroma":0.12,"hue":210.0}
++    ]});
++    h.session.execute("develop.merge", &json!({"settings":settings})).unwrap();
++    let before = h.session.execute("develop.get", &json!({"id":id})).unwrap();
++    let geometry_id = serde_json::from_str::<Value>(call_tool(&mut h, "render_preview",
++        &json!({"id":id,"max_side":64,"include_frame":true})).content[1]["text"].as_str().unwrap()).unwrap()
++        ["frame"]["geometryId"].clone();
++    for (quality, index) in [("draft", 0), ("full", 1)] {
++        let result = call_tool(&mut h, "render_preview", &json!({"id":id,"max_side":64,"include_frame":true,
++            "quality":quality,"point_color_range_index":index}));
++        assert!(!result.is_error, "{result:?}");
++        let meta: Value = serde_json::from_str(result.content[1]["text"].as_str().unwrap()).unwrap();
++        assert_eq!(meta["pointColorRangeIndex"], index);
++        assert_eq!(meta["quality"], quality);
++        assert_eq!(meta["frame"]["window"], Value::Null);
++        assert_eq!(result.image().unwrap().1, "image/png");
++        assert_eq!(result.content.len(), 2);
++        if quality == "full" { assert_eq!(meta["frame"]["geometryId"], geometry_id); }
++    }
++    let normal = call_tool(&mut h, "render_preview", &json!({"id":id,"max_side":64,"include_frame":true}));
++    assert!(!normal.is_error, "{normal:?}");
++    let normal_meta: Value = serde_json::from_str(normal.content[1]["text"].as_str().unwrap()).unwrap();
++    assert!(normal_meta.get("pointColorRangeIndex").is_none());
++    assert_eq!(normal_meta["frame"]["geometryId"], geometry_id);
++    assert!(call_tool(&mut h,"render_preview",&json!({"id":id,"max_side":64,"before":true,"point_color_range_index":0})).is_error);
++    assert!(call_tool(&mut h,"render_preview",&json!({"id":id,"max_side":64,"crop_edit":true,"point_color_range_index":0})).is_error);
++    assert!(call_tool(&mut h,"render_preview",&json!({"id":id,"max_side":64,"point_color_range_index":2})).is_error);
++    assert!(call_tool(&mut h,"render_preview",&json!({"id":id,"max_side":64,"point_color_range_index":1.5})).is_error);
++    assert_eq!(before, h.session.execute("develop.get", &json!({"id":id})).unwrap());
++}
++
++#[test]
++fn region_plan_and_render_use_engine_frame_and_standard_region_jobs() {
++    let mut h = Headless::demo();
++    let id = h.session.active().unwrap().0;
++    let colors = json!({"point_colors":[
++        {"lum":0.5,"chroma":0.1,"hue":30.0},
++        {"lum":0.6,"chroma":0.12,"hue":210.0}
++    ]});
++    h.session.execute("develop.merge", &json!({"settings":colors})).unwrap();
++    let settings_before = h.session.execute("develop.get", &json!({"id":id})).unwrap();
++    let whole = call_tool(&mut h, "render_preview", &json!({"id":id,"max_side":64,"include_frame":true}));
++    assert!(!whole.is_error, "{whole:?}");
++    let whole_meta: Value = serde_json::from_str(whole.content[1]["text"].as_str().unwrap()).unwrap();
++    let args = |operation: &str, target: Value| json!({"id":id.to_string(),"region_contract":1,"operation":operation,"target":target});
++    let plan_target = json!({"kind":"after","quality":"full","geometryId":whole_meta["frame"]["geometryId"],"desiredLongEdge":64});
++    let plan = call_tool(&mut h, "render_region_preview", &args("plan", plan_target.clone()));
++    assert!(!plan.is_error, "{plan:?}");
++    let planned: Value = serde_json::from_str(plan.content[0]["text"].as_str().unwrap()).unwrap();
++    assert_eq!(plan.structured.as_ref().unwrap(), &planned);
++    assert_eq!(planned["geometryId"], whole_meta["frame"]["geometryId"]);
++    assert_eq!(planned["fullWidth"], whole_meta["frame"]["fullWidth"]);
++    let full_w = planned["fullWidth"].as_u64().unwrap();
++    let full_h = planned["fullHeight"].as_u64().unwrap();
++    let (x, y, w, hgt) = (full_w / 4, full_h / 4, (full_w / 2).max(1), (full_h / 2).max(1));
++    let target = json!({"kind":"after","quality":"full","geometryId":planned["geometryId"],
++        "fullWidth":full_w,"fullHeight":full_h,"window":{"x":x,"y":y,"w":w,"h":hgt}});
++    let rendered = call_tool(&mut h, "render_region_preview", &args("render", target.clone()));
++    assert!(!rendered.is_error, "{rendered:?}");
++    assert_eq!(rendered.content.len(), 2);
++    let meta: Value = serde_json::from_str(rendered.content[1]["text"].as_str().unwrap()).unwrap();
++    let (encoded, mime) = rendered.image().unwrap();
++    assert_eq!(mime, "image/png");
++    let bytes = crate::base64::base64_decode(encoded).unwrap();
++    assert_eq!(u32::from_be_bytes(bytes[16..20].try_into().unwrap()) as u64, w);
++    assert_eq!(u32::from_be_bytes(bytes[20..24].try_into().unwrap()) as u64, hgt);
++    assert_eq!(meta["kind"], "after");
++    assert_eq!(meta["quality"], "full");
++    assert_eq!(meta["window"]["x"], x);
++    assert_eq!(meta["window"]["y"], y);
++    assert_eq!(meta["window"]["w"], w);
++    assert_eq!(meta["window"]["h"], hgt);
++    let mut overlay_args = args("render", target.clone());
++    overlay_args["point_color_range_index"] = json!(1);
++    let overlay = call_tool(&mut h, "render_region_preview", &overlay_args);
++    assert!(!overlay.is_error, "{overlay:?}");
++    let overlay_meta: Value = serde_json::from_str(overlay.content[1]["text"].as_str().unwrap()).unwrap();
++    assert_eq!(overlay_meta["pointColorRangeIndex"], 1);
++    assert_eq!(overlay_meta["geometryId"], target["geometryId"]);
++    assert_eq!(overlay_meta["window"], target["window"]);
++    let mut plan_overlay = args("plan", plan_target.clone());
++    plan_overlay["point_color_range_index"] = json!(0);
++    assert!(call_tool(&mut h,"render_region_preview",&plan_overlay).is_error);
++    let mut invalid_overlay = args("render", target.clone());
++    invalid_overlay["point_color_range_index"] = json!(7);
++    assert!(call_tool(&mut h,"render_region_preview",&invalid_overlay).is_error);
++    let mut before_overlay = target.clone();
++    before_overlay["kind"] = json!("before");
++    let mut invalid_before = args("render", before_overlay);
++    invalid_before["point_color_range_index"] = json!(0);
++    assert!(call_tool(&mut h,"render_region_preview",&invalid_before).is_error);
++    assert_eq!(settings_before, h.session.execute("develop.get", &json!({"id":id})).unwrap());
++}
++
++#[test]
++fn crop_edit_returns_uncropped_frame_without_changing_settings() {
++    let mut h = Headless::demo();
++    let id = h.session.active().unwrap().0;
++    h.session.execute("crop.set", &json!({"rect": [0.2, 0.2, 0.8, 0.8]})).unwrap();
++    let before = h.session.execute("develop.get", &json!({"id": id})).unwrap();
++    let whole = call_tool(&mut h, "render_preview", &json!({"id": id, "max_side": 64, "include_frame": true}));
++    assert!(!whole.is_error, "{whole:?}");
++    let whole_meta: Value = serde_json::from_str(whole.content[1]["text"].as_str().unwrap()).unwrap();
++    let edit = call_tool(&mut h, "render_preview", &json!({"id": id, "max_side": 64, "include_frame": true, "crop_edit": true}));
++    assert!(!edit.is_error, "{edit:?}");
++    assert_eq!(edit.content.len(), 2);
++    let meta: Value = serde_json::from_str(edit.content[1]["text"].as_str().unwrap()).unwrap();
++    assert_eq!(meta["cropEdit"], true);
++    assert_ne!(meta["frame"]["geometryId"], whole_meta["frame"]["geometryId"]);
++    assert_eq!(meta["frame"]["fullWidth"], meta["width"]);
++    assert_eq!(meta["frame"]["fullHeight"], meta["height"]);
++    let sharpen = call_tool(&mut h, "render_preview", &json!({"id": id, "max_side": 64, "sharpen_preview": "grayscale"}));
++    assert!(!sharpen.is_error, "{sharpen:?}");
++    assert_eq!(sharpen.content.len(), 2);
++    assert_eq!(h.session.execute("develop.get", &json!({"id": id})).unwrap(), before);
++}
+diff --git a/crates/mcp/src/tools.rs b/crates/mcp/src/tools.rs
+index 1c7ae37011dca4b68cacfc9511543ec7f6b5439a..4b44341c7e38ee47f2b67ea760d04d483063e081 100644
+--- a/crates/mcp/src/tools.rs
++++ b/crates/mcp/src/tools.rs
+@@ -63,12 +63,20 @@ impl ToolResult {
+ }
+ 
+ fn tool(name: &str, title: &str, description: &str, properties: Value, required: &[&str]) -> Value {
+-    json!({
++    let mut definition = json!({
+         "name": name,
+         "title": title,
+         "description": description,
+         "inputSchema": {"type": "object", "properties": properties, "required": required, "additionalProperties": false},
+-    })
++    });
++    if name == "render_preview" {
++        definition["_meta"] = json!({
++            "genzoroom.histogramContract": 1,
++            "genzoroom.waveformContract": 2,
++            "genzoroom.vectorscopeContract": 1
++        });
++    }
++    definition
+ }
+ 
+ fn ids_schema(what: &str) -> Value {
+@@ -78,7 +86,29 @@ fn ids_schema(what: &str) -> Value {
+ /// The hand-written helper tools. UI tools are included only when a desktop app is attached.
+ pub fn helper_tools(has_ui: bool) -> Vec<Value> {
+     let photo_id = json!({"type": "integer", "description": "Photo id (default: the active photo). Makes that photo active first."});
++    let wb = tool(
++        "estimate_white_balance",
++        "Estimate White Balance",
++        "Return a LightCraft white-balance candidate without changing photo settings. For `pick`, frame coordinates are normalized in the oriented source image.",
++        json!({
++            "id": {"type": "string", "pattern": "^[1-9][0-9]*$"},
++            "wb_contract": {"type": "integer", "enum": [1]},
++            "operation": {"type": "string", "enum": ["auto", "pick"]},
++            "settingsFingerprint": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
++            "requestId": {"type": "string", "pattern": "^[a-f0-9]{32}$"},
++            "frame": {"type": "object", "properties": {
++                "kind": {"type": "string", "enum": ["before", "after"]},
++                "geometryId": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
++                "maxSide": {"type": "integer", "minimum": 16, "maximum": 2048},
++                "quality": {"type": "string", "enum": ["draft", "full"]},
++                "x": {"type": "number", "minimum": 0, "maximum": 1},
++                "y": {"type": "number", "minimum": 0, "maximum": 1}
++            }, "required": ["kind", "geometryId", "maxSide", "quality", "x", "y"], "additionalProperties": false}
++        }),
++        &["id", "wb_contract", "operation", "settingsFingerprint", "requestId"],
++    );
+     let mut v = vec![
++        wb,
+         tool(
+             "command_list",
+             "List commands",
+@@ -116,10 +146,17 @@ pub fn helper_tools(has_ui: bool) -> Vec<Value> {
+         tool(
+             "render_preview",
+             "Render preview",
+-            "Render a photo with its current develop settings (cropped) and return it as an image (`max_side` is the long edge; does not change selection or save a file).",
++            "Render a photo with its current develop settings (cropped) and return it as an image plus the existing 256-bin RGB/Luma histogram (`max_side` is the long edge; does not change selection or save a file).",
+             json!({
+                 "id": {"type": "integer", "description": "Photo id (default: the active photo); selection is unchanged"},
+                 "max_side": {"type": "integer", "description": "Long edge in pixels (default 1024, max 4096)"},
++                "include_frame": {"type": "boolean", "description": "Include rendered image geometry"},
++                "crop_edit": {"type": "boolean", "description": "Render the uncropped image for crop editing"},
++                "before": {"type": "boolean", "description": "Render the import baseline"},
++                "quality": {"type": "string", "enum": ["draft", "full"], "description": "Render quality"},
++                "sharpen_preview": {"type": "string", "enum": ["grayscale", "detail", "mask"], "description": "Temporary sharpening visualization (After Whole only)"},
++                "point_color_range_index": {"type": "integer", "minimum": 0, "maximum": 7,
++                    "description": "Visualize the selected Point Color range (After only; requires Color enabled)"},
+                 "format": {"type": "string", "enum": ["png", "jpeg"], "description": "Image encoding (default png; jpeg is smaller)"},
+             }),
+             &[],
+@@ -219,6 +256,10 @@ pub fn helper_tools(has_ui: bool) -> Vec<Value> {
+             json!({
+                 "id": {"type": "integer", "description": "Photo id (default: the active photo); selection is unchanged"},
+                 "size": {"type": "integer", "description": "Long edge in pixels (default 1024, max 4096)"},
++                "include_frame": {"type": "boolean", "description": "Include rendered image geometry"},
++                "crop_edit": {"type": "boolean", "description": "Render the uncropped image for crop editing"},
++                "before": {"type": "boolean", "description": "Render the import baseline"},
++                "quality": {"type": "string", "enum": ["draft", "full"], "description": "Render quality"},
+                 "format": {"type": "string", "enum": ["png", "jpeg"], "description": "Image encoding (default png; jpeg is smaller)"},
+                 "path": {"type": "string", "description": "Also save the rendered file here"}
+             }),
+@@ -273,6 +314,29 @@ pub fn helper_tools(has_ui: bool) -> Vec<Value> {
+             &[],
+         ),
+     ];
++    if !has_ui {
++        v.push(tool(
++            "headless_retire_photo",
++            "Retire headless photo",
++            "Permanently removes an inactive photo from this transient Headless session.",
++            json!({"id": {"type": "integer", "minimum": 1}}),
++            &["id"],
++        ));
++        v.push(tool(
++            "headless_release_photo",
++            "Release headless photo",
++            "Mark a transient photo as no longer in use. The headless session may later select it for replacement.",
++            json!({"id": {"type": "integer", "minimum": 1}}),
++            &["id"],
++        ));
++        v.push(tool(
++            "headless_import_with_eviction",
++            "Import headless photo with replacement",
++            "Import one photo in a transient session. When LightCraft's managed cache budget is exhausted, it may replace the least-recently-used released photo. The result reports importedIds and retiredIds; partial_failure means retirement succeeded but import did not.",
++            json!({"paths": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 1}]}}),
++            &["paths"],
++        ));
++    }
+     if has_ui {
+         v.extend([
+             tool("ui_inspect", "Inspect UI", "UI state and selection (same as inspect_ui).", json!({}), &[]),
+@@ -334,6 +398,23 @@ pub fn helper_tools(has_ui: bool) -> Vec<Value> {
+             ),
+         ]);
+     }
++    let region_schema: Value = serde_json::from_str(include_str!("region_schema.json")).unwrap_or_default();
++    let mut region = tool(
++        "render_region_preview",
++        "Render Region Preview",
++        "Plan or render a requested window of the current Before/After image using LightCraft's standard region renderer.",
++        json!({
++            "id": {"type": "string"},
++            "region_contract": {"type": "integer", "enum": [1]},
++            "operation": {"type": "string", "enum": ["plan", "render"]},
++            "point_color_range_index": {"type": "integer", "minimum": 0, "maximum": 7,
++                "description": "Visualize the selected Point Color range (render operation, After only; requires Color enabled)"},
++            "target": {"oneOf": [region_schema["$defs"]["frameRequest"].clone(), region_schema["$defs"]["request"].clone()]}
++        }),
++        &["id", "region_contract", "operation", "target"],
++    );
++    region["_meta"] = json!({"genzoroom.geometryDescriptorContract": 2});
++    v.push(region);
+     v
+ }
+ 
+@@ -378,6 +459,7 @@ fn annotations(name: &str, title: &str) -> Value {
+             | "list_commands"
+             | "doc_inspect"
+             | "render_preview"
++            | "estimate_white_balance"
+             | "query_photos"
+             | "list_controls"
+             | "get_develop"
+@@ -539,7 +621,7 @@ fn check_save_path(b: &mut dyn Backend, args: &Value) -> Result<(), String> {
+     }
+ }
+ 
+-fn render_photo(b: &mut dyn Backend, args: &Value) -> ToolResult {
++fn render_photo(b: &mut dyn Backend, args: &Value, include_waveform: bool) -> ToolResult {
+     if let Err(e) = check_save_path(b, args) {
+         return ToolResult::error(e);
+     }
+@@ -557,13 +639,51 @@ fn render_photo(b: &mut dyn Backend, args: &Value) -> ToolResult {
+         Err(e) => return ToolResult::error(e),
+     };
+     let path = tmp.file.to_string_lossy().to_string();
+-    let meta = match b.call("ui.render", json!({"id": id, "size": size, "path": path})) {
++    let mut request = json!({"id": id, "size": size, "path": path});
++    if let Some(include) = args.get("include_frame") {
++        request["include_frame"] = include.clone();
++    }
++    if let Some(crop_edit) = args.get("crop_edit") {
++        request["crop_edit"] = crop_edit.clone();
++    }
++    if include_waveform {
++        request["genzoroom_waveform"] = json!(true);
++    }
++    for key in ["before", "quality", "point_color_range_index", "sharpen_preview"] {
++        if let Some(value) = args.get(key) {
++            request[key] = value.clone();
++        }
++    }
++    let meta = match b.call("ui.render", request) {
+         Ok(m) => m,
+         Err(e) => return ToolResult::error(e),
+     };
+     let mut meta = meta;
++    if args.get("include_frame") == Some(&json!(true)) && !meta.get("frame").is_some_and(Value::is_object) {
++        return ToolResult::error("preview_geometry_unavailable");
++    }
++    if args.get("crop_edit") == Some(&json!(true)) && meta.get("cropEdit") != Some(&json!(true)) {
++        return ToolResult::error("crop_edit_unavailable");
++    }
+     meta["id"] = json!(id);
+-    image_result(&tmp.file, None, args.get("format").and_then(Value::as_str).unwrap_or("png"), args.get("path").and_then(Value::as_str), meta)
++    let waveform = meta.as_object_mut().and_then(|object| object.remove("_genzoroom_waveform"));
++    let vectorscope = meta.as_object_mut().and_then(|object| object.remove("_genzoroom_vectorscope"));
++    let format = args.get("format").and_then(Value::as_str).unwrap_or("png");
++    let mut result = image_result(&tmp.file, None, format, args.get("path").and_then(Value::as_str), meta);
++    if !result.is_error
++        && let Some(waveform) = waveform.as_ref().and_then(Value::as_str)
++    {
++        result.content.push(json!({"type":"text", "text":format!("genzoroom-waveform-v2:{waveform}")}));
++    }
++    if include_waveform && format == "png" && !result.is_error
++        && let Some(Value::String(vectorscope)) = vectorscope
++    {
++        let mut text = String::with_capacity("genzoroom-vectorscope-v1:".len() + vectorscope.len());
++        text.push_str("genzoroom-vectorscope-v1:");
++        text.push_str(&vectorscope);
++        result.content.push(json!({"type":"text", "text":text}));
++    }
++    result
+ }
+ 
+ fn screenshot(b: &mut dyn Backend, args: &Value) -> ToolResult {
+@@ -609,6 +729,88 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
+         return ToolResult::from(exec(b, &rest.replace('_', "."), args.clone()));
+     }
+     match name {
++        "estimate_white_balance" => {
++            let id = match s("id").and_then(|id| id.parse::<u64>().ok()).filter(|id| *id > 0) {
++                Some(id) => id,
++                None => return ToolResult::error("invalid photo id"),
++            };
++            if args["wb_contract"] != json!(1)
++                || !matches!(s("operation"), Some("auto" | "pick"))
++                || !s("settingsFingerprint").is_some_and(|value| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
++                || !s("requestId").is_some_and(|value| value.len() == 32 && value.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
++            {
++                return ToolResult::error("invalid white balance request");
++            }
++            let frame = args.get("frame");
++            if (s("operation") == Some("pick")) != frame.is_some() {
++                return ToolResult::error("white balance frame does not match operation");
++            }
++            let point = if let Some(frame) = frame {
++                let valid = frame.is_object()
++                    && matches!(frame["kind"].as_str(), Some("before" | "after"))
++                    && frame["geometryId"].as_str().is_some_and(|value| value.len() == 64 && value.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
++                    && frame["maxSide"].as_u64().is_some_and(|value| (16..=2048).contains(&value))
++                    && matches!(frame["quality"].as_str(), Some("draft" | "full"))
++                    && ["x", "y"].iter().all(|key| frame[*key].as_f64().is_some_and(|value| value.is_finite() && (0.0..=1.0).contains(&value)));
++                if !valid { return ToolResult::error("invalid white balance frame"); }
++                Some((frame["x"].as_f64().unwrap(), frame["y"].as_f64().unwrap()))
++            } else { None };
++            let mut params = json!({"id": id});
++            if let Some((x, y)) = point { params["x"] = json!(x); params["y"] = json!(y); }
++            let candidate = match b.call("engine.execute", json!({"command":"develop.wbCandidate","params":params})) {
++                Ok(value) => value,
++                Err(error) => return ToolResult::error(error),
++            };
++            if !matches!(candidate["mode"].as_str(), Some("auto" | "custom"))
++                || !matches!(candidate["scale"].as_str(), Some("kelvin" | "legacy"))
++                || !["temp", "tint"].iter().all(|key| candidate[*key].as_f64().is_some_and(f64::is_finite))
++            {
++                return ToolResult::error("invalid white balance candidate");
++            }
++            let candidate = json!({"mode":candidate["mode"],"scale":candidate["scale"],"temp":candidate["temp"],"tint":candidate["tint"]});
++            ToolResult::json(json!({"wbContract":1,"identity":args,"candidate":candidate}))
++        }
++        "render_region_preview" => {
++            let id = match args.get("id").and_then(Value::as_str).and_then(|id| id.parse::<u64>().ok()) {
++                Some(id) => id,
++                None => return ToolResult::error("invalid photo id"),
++            };
++            if args.get("region_contract") != Some(&json!(1)) {
++                return ToolResult::error("unsupported region contract");
++            }
++            let target = match args.get("target").and_then(Value::as_object) {
++                Some(target) => target,
++                None => return ToolResult::error("invalid region target"),
++            };
++            let operation = match args.get("operation").and_then(Value::as_str) {
++                Some("plan") => "plan",
++                Some("render") => "render",
++                _ => return ToolResult::error("invalid region operation"),
++            };
++            if operation == "plan" {
++                if args.get("point_color_range_index").is_some() {
++                    return ToolResult::error("point_color_range_plan_unsupported");
++                }
++                return ToolResult::from(b.call("ui.region", json!({"id":id,"operation":operation,"target":target})));
++            }
++            let point_color_range_index = match args.get("point_color_range_index") {
++                None => None,
++                Some(value) => match value.as_u64().filter(|index| *index <= 7) {
++                    Some(index) => Some(index),
++                    None => return ToolResult::error("invalid point_color_range_index"),
++                },
++            };
++            let tmp = match TempPng::new("region") {
++                Ok(t) => t,
++                Err(e) => return ToolResult::error(e),
++            };
++            let mut request = json!({"id":id,"operation":operation,"target":target,"path":tmp.file.to_string_lossy()});
++            if let Some(index) = point_color_range_index { request["point_color_range_index"] = json!(index); }
++            match b.call("ui.region", request) {
++                Ok(meta) => image_result(&tmp.file, None, "png", None, meta),
++                Err(error) => ToolResult::error(error),
++            }
++        }
+         "list_commands" | "command_list" => {
+             let filter = s("filter").unwrap_or("").to_lowercase();
+             let enabled_only = args.get("enabled_only").and_then(Value::as_bool).unwrap_or(false);
+@@ -632,6 +834,15 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
+             Some(c) => ToolResult::from(exec(b, c, args.get("params").cloned().filter(|p| !p.is_null()).unwrap_or(json!({})))),
+             None => ToolResult::error("missing `id`"),
+         },
++        "headless_retire_photo" => match args.get("id").and_then(Value::as_u64) {
++            Some(id) => ToolResult::from(b.call("headless.retirePhoto", json!({"id": id}))),
++            None => ToolResult::error("missing or invalid `id`"),
++        },
++        "headless_release_photo" => match args.get("id").and_then(Value::as_u64) {
++            Some(id) => ToolResult::from(b.call("headless.releasePhoto", json!({"id": id}))),
++            None => ToolResult::error("missing or invalid `id`"),
++        },
++        "headless_import_with_eviction" => ToolResult::from(b.call("headless.importWithEviction", args.clone())),
+         "command_batch" => {
+             let Some(steps) = args.get("steps").and_then(Value::as_array) else { return ToolResult::error("missing `steps`") };
+             let stop = args.get("stop_on_error").and_then(Value::as_bool).unwrap_or(true);
+@@ -664,11 +875,15 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
+         }
+         "doc_inspect" => ToolResult::from(doc_inspect(b)),
+         "render_preview" => {
+-            let mut a = obj(args, &["id", "format"]);
++            if args.get("sharpen_preview").is_some_and(|v| !matches!(v.as_str(), Some("grayscale" | "detail" | "mask"))) {
++                return ToolResult::error("invalid sharpen_preview");
++            }
++            let mut a = obj(args, &["id", "format", "include_frame", "crop_edit", "before", "quality", "point_color_range_index", "sharpen_preview"]);
++            let include_waveform = !b.has_ui() && args.get("format").and_then(Value::as_str).unwrap_or("png") == "png";
+             if let Some(m) = args.get("max_side") {
+                 a["size"] = m.clone();
+             }
+-            render_photo(b, &a)
++            render_photo(b, &a, include_waveform)
+         }
+         "run_command" => match s("command") {
+             Some(c) => ToolResult::from(exec(b, c, args.get("params").cloned().filter(|p| !p.is_null()).unwrap_or(json!({})))),
+@@ -759,7 +974,7 @@ pub fn call_tool(b: &mut dyn Backend, name: &str, args: &Value) -> ToolResult {
+                 exec(b, "crop.set", obj(args, &["rect", "angle"]))
+             }
+         })),
+-        "render_photo" => render_photo(b, args),
++        "render_photo" => render_photo(b, args, false),
+         "export" => ToolResult::from(activate(b, args).and_then(|_| {
+             exec(
+                 b,
+diff --git a/crates/mcp/src/vectorscope.rs b/crates/mcp/src/vectorscope.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..1dfbc4d7d3e9950e99b488e9e93ca5617ab6b69b
+--- /dev/null
++++ b/crates/mcp/src/vectorscope.rs
+@@ -0,0 +1,80 @@
++//! Sample display-encoded RGB pixels into a 257×257 BT.709 chroma density grid.
++
++pub const SIDE: usize = 257;
++pub const CELLS: usize = SIDE * SIDE;
++pub const PACKED_BYTES: usize = CELLS * 4;
++
++pub struct Vectorscope {
++    cells: Vec<u32>,
++}
++
++impl Vectorscope {
++    pub fn empty() -> Self {
++        Self { cells: vec![0; CELLS] }
++    }
++
++    pub fn add(&mut self, pixel: &[u8]) {
++        let r = f64::from(pixel[0]) / 255.0;
++        let g = f64::from(pixel[1]) / 255.0;
++        let b = f64::from(pixel[2]) / 255.0;
++        let y = 0.2126 * r + 0.7152 * g + 0.0722 * b;
++        let cb = (b - y) / 1.8556 / 0.625;
++        let cr = (r - y) / 1.5748 / 0.625;
++        let x = (128.0 + 128.0 * cb).round().clamp(0.0, 256.0) as usize;
++        let y = (128.0 - 128.0 * cr).round().clamp(0.0, 256.0) as usize;
++        self.cells[y * SIDE + x] += 1;
++    }
++
++    pub fn packed_le(self) -> Vec<u8> {
++        let mut bytes = Vec::with_capacity(PACKED_BYTES);
++        for count in self.cells {
++            bytes.extend_from_slice(&count.to_le_bytes());
++        }
++        bytes
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    fn cell(r: u8, g: u8, b: u8) -> (usize, usize) {
++        let mut scope = Vectorscope::empty();
++        scope.add(&[r, g, b, 0]);
++        let bytes = scope.packed_le();
++        let index = bytes.chunks_exact(4).position(|value| value != [0, 0, 0, 0]).unwrap_or(0);
++        (index % SIDE, index / SIDE)
++    }
++
++    #[test]
++    fn neutrals_land_in_the_single_centre_cell() {
++        assert_eq!(cell(128, 128, 128), (128, 128));
++        assert_eq!(cell(0, 0, 0), (128, 128));
++        assert_eq!(cell(255, 255, 255), (128, 128));
++    }
++
++    #[test]
++    fn colors_and_complements_are_symmetric_around_neutral() {
++        for (color, complement) in [([255, 0, 0], [0, 255, 255]), ([0, 255, 0], [255, 0, 255]), ([0, 0, 255], [255, 255, 0])] {
++            let a = cell(color[0], color[1], color[2]);
++            let b = cell(complement[0], complement[1], complement[2]);
++            assert_eq!(a.0 + b.0, 256);
++            assert_eq!(a.1 + b.1, 256);
++        }
++    }
++
++    #[test]
++    fn packed_grid_has_fixed_length_and_little_endian_counts() {
++        let mut scope = Vectorscope::empty();
++        for _ in 0..1_000_000 {
++            scope.add(&[128, 128, 128, 0]);
++        }
++        let bytes = scope.packed_le();
++        assert_eq!(bytes.len(), PACKED_BYTES);
++        assert_eq!(&bytes[(128 * SIDE + 128) * 4..][..4], &[0x40, 0x42, 0x0f, 0]);
++        let encoded = crate::base64_encode(&bytes);
++        assert_eq!(encoded.len(), 352_264);
++        assert!(encoded.ends_with("=="));
++        assert_eq!(crate::base64_decode(&encoded).as_deref(), Some(bytes.as_slice()));
++    }
++}
+diff --git a/crates/mcp/src/waveform.rs b/crates/mcp/src/waveform.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..4db7a394f7637e819b468f9f4aaa5a5b200caafe
+--- /dev/null
++++ b/crates/mcp/src/waveform.rs
+@@ -0,0 +1,238 @@
++//! Sample display-encoded RGB pixels into the shared Waveform and RGB Parade grid.
++
++use lightcraft_raster::Rgba8;
++
++pub const COLUMNS: usize = 128;
++pub const LEVELS: usize = 64;
++pub const PLANES: usize = 4;
++pub const CELLS: usize = PLANES * COLUMNS * LEVELS;
++pub const PACKED_BYTES: usize = CELLS * 2;
++const MAX_SAMPLES: usize = 1_000_000;
++const MAX_AXIS_SAMPLES: usize = 1024;
++
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct Waveform {
++    cells: [u16; CELLS],
++}
++
++fn bump(cells: &mut [u16; CELLS], plane: usize, column: usize, level: usize) {
++    let index = (plane * COLUMNS + column) * LEVELS + level;
++    cells[index] = cells[index].saturating_add(1);
++}
++
++impl Waveform {
++    #[cfg(test)]
++    pub fn from_rgba8(image: &Rgba8) -> Self {
++        Self::sample_rgba8(image, None)
++    }
++
++    pub fn from_rgba8_with_vectorscope(image: &Rgba8) -> (Self, crate::vectorscope::Vectorscope) {
++        let mut vectorscope = crate::vectorscope::Vectorscope::empty();
++        let waveform = Self::sample_rgba8(image, Some(&mut vectorscope));
++        (waveform, vectorscope)
++    }
++
++    fn sample_rgba8(image: &Rgba8, mut vectorscope: Option<&mut crate::vectorscope::Vectorscope>) -> Self {
++        let mut result = Self { cells: [0; CELLS] };
++        if image.width == 0 || image.height == 0 {
++            return result;
++        }
++
++        let nx = image.width.min(MAX_AXIS_SAMPLES);
++        let ny = image.height.min((MAX_SAMPLES / nx).max(1));
++        for sample_y in 0..ny {
++            let y = ((2 * sample_y + 1) * image.height) / (2 * ny);
++            for sample_x in 0..nx {
++                let x = ((2 * sample_x + 1) * image.width) / (2 * nx);
++                let pixel = image.get(x, y);
++                if let Some(scope) = vectorscope.as_deref_mut() {
++                    scope.add(&pixel);
++                }
++                let column = if nx >= COLUMNS {
++                    sample_x * COLUMNS / nx
++                } else {
++                    sample_x
++                };
++                for (plane, value) in pixel[..3].iter().copied().enumerate() {
++                    let level = (value >> 2) as usize;
++                    bump(&mut result.cells, plane, column, level);
++                }
++                let luma = (u16::from(pixel[0]) * 54 + u16::from(pixel[1]) * 183 + u16::from(pixel[2]) * 19) >> 8;
++                bump(&mut result.cells, 3, column, (luma as u8 >> 2) as usize);
++            }
++        }
++
++        if nx < COLUMNS {
++            let sampled = result.cells;
++            for plane in 0..PLANES {
++                for column in 0..COLUMNS {
++                    let source = (2 * column + 1) * nx / (2 * COLUMNS);
++                    let destination = (plane * COLUMNS + column) * LEVELS;
++                    let origin = (plane * COLUMNS + source) * LEVELS;
++                    result.cells[destination..destination + LEVELS]
++                        .copy_from_slice(&sampled[origin..origin + LEVELS]);
++                }
++            }
++        }
++        result
++    }
++
++    pub fn packed_le(&self) -> [u8; PACKED_BYTES] {
++        let mut bytes = [0; PACKED_BYTES];
++        for (index, value) in self.cells.iter().copied().enumerate() {
++            let offset = index * 2;
++            bytes[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
++        }
++        bytes
++    }
++
++    #[cfg(test)]
++    fn cell(&self, plane: usize, column: usize, level: usize) -> u16 {
++        self.cells[(plane * COLUMNS + column) * LEVELS + level]
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn channels_levels_and_horizontal_columns_are_independent() {
++        let image = Rgba8::from_fn(128, 1, |x, _| {
++            if x < 64 { [0, 4, 252, 0] } else { [255, 128, 3, 255] }
++        });
++        let waveform = Waveform::from_rgba8(&image);
++        assert_eq!(waveform.cell(0, 0, 0), 1);
++        assert_eq!(waveform.cell(1, 0, 1), 1);
++        assert_eq!(waveform.cell(2, 0, 63), 1);
++        assert_eq!(waveform.cell(0, 127, 63), 1);
++        assert_eq!(waveform.cell(1, 127, 32), 1);
++        assert_eq!(waveform.cell(2, 127, 0), 1);
++    }
++
++    #[test]
++    fn narrow_images_expand_each_sample_across_the_output() {
++        let image = Rgba8::from_fn(1, 1, |_, _| [8, 128, 252, 0]);
++        let waveform = Waveform::from_rgba8(&image);
++        for column in 0..COLUMNS {
++            assert_eq!(waveform.cell(0, column, 2), 1);
++            assert_eq!(waveform.cell(1, column, 32), 1);
++            assert_eq!(waveform.cell(2, column, 63), 1);
++        }
++    }
++
++    #[test]
++    fn three_sample_columns_expand_without_mixing_their_distributions() {
++        let image = Rgba8::from_fn(3, 1, |x, _| match x {
++            0 => [0, 4, 8, 255],
++            1 => [64, 128, 192, 255],
++            _ => [252, 240, 200, 255],
++        });
++        let waveform = Waveform::from_rgba8(&image);
++        let regions = [(0, 42, [0, 1, 2, 0]), (43, 84, [16, 32, 48, 29]), (85, 127, [63, 60, 50, 59])];
++
++        for (first, last, levels) in regions {
++            for column in first..=last {
++                for (plane, level) in levels.into_iter().enumerate() {
++                    assert_eq!(waveform.cell(plane, column, level), 1);
++                    assert_eq!((0..LEVELS).map(|other| waveform.cell(plane, column, other) as usize).sum::<usize>(), 1);
++                }
++            }
++        }
++        assert_eq!(regions.iter().map(|(first, last, _)| last - first + 1).sum::<usize>(), COLUMNS);
++    }
++
++    #[test]
++    fn axis_sampling_is_bounded_for_extreme_aspect_ratios() {
++        for (width, height) in [(2048, 2048), (2048, 1), (1, 2048)] {
++            let nx = width.min(MAX_AXIS_SAMPLES);
++            let ny = height.min((MAX_SAMPLES / nx).max(1));
++            assert!(nx * ny <= MAX_SAMPLES);
++            for index in 0..nx {
++                assert!(((2 * index + 1) * width) / (2 * nx) < width);
++            }
++            for index in 0..ny {
++                assert!(((2 * index + 1) * height) / (2 * ny) < height);
++            }
++        }
++        let image = Rgba8::filled(2048, 2048, [255, 0, 127, 0]);
++        let waveform = Waveform::from_rgba8(&image);
++        assert_eq!((0..COLUMNS).map(|x| waveform.cell(0, x, 63) as usize).sum::<usize>(), 1024 * 976);
++        assert_eq!((0..COLUMNS).map(|x| waveform.cell(3, x, 15) as usize).sum::<usize>(), 1024 * 976);
++
++        let landscape = Rgba8::from_fn(2048, 1, |_, _| [80, 120, 200, 0]);
++        let landscape_waveform = Waveform::from_rgba8(&landscape);
++        for column in 0..COLUMNS {
++            assert_eq!(landscape_waveform.cell(0, column, 20), 8);
++            assert_eq!(landscape_waveform.cell(1, column, 30), 8);
++            assert_eq!(landscape_waveform.cell(2, column, 50), 8);
++            assert_eq!(landscape_waveform.cell(3, column, 29), 8);
++        }
++
++        let portrait = Rgba8::from_fn(1, 2048, |_, y| {
++            if y < 1024 { [0, 40, 80, 0] } else { [252, 200, 160, 0] }
++        });
++        let portrait_waveform = Waveform::from_rgba8(&portrait);
++        for column in 0..COLUMNS {
++            assert_eq!(portrait_waveform.cell(0, column, 0), 1024);
++            assert_eq!(portrait_waveform.cell(0, column, 63), 1024);
++            assert_eq!(portrait_waveform.cell(1, column, 10), 1024);
++            assert_eq!(portrait_waveform.cell(1, column, 50), 1024);
++            assert_eq!(portrait_waveform.cell(2, column, 20), 1024);
++            assert_eq!(portrait_waveform.cell(2, column, 40), 1024);
++            assert_eq!(portrait_waveform.cell(3, column, 8), 1024);
++            assert_eq!(portrait_waveform.cell(3, column, 52), 1024);
++        }
++    }
++
++    #[test]
++    fn luma_uses_the_histogram_integer_formula_and_quarter_resolution() {
++        let samples = [
++            ([0, 0, 0, 255], 0),
++            ([255, 255, 255, 0], 63),
++            ([255, 0, 0, 255], 13),
++            ([0, 255, 0, 255], 45),
++            ([0, 0, 255, 255], 4),
++            ([100, 150, 200, 255], 35),
++            ([128, 128, 128, 255], 32),
++        ];
++        let image = Rgba8::from_fn(COLUMNS, 1, |x, _| samples[x * samples.len() / COLUMNS].0);
++        let waveform = Waveform::from_rgba8(&image);
++        for column in 0..COLUMNS {
++            let expected_level = samples[column * samples.len() / COLUMNS].1;
++            assert_eq!(waveform.cell(3, column, expected_level), 1);
++            assert_eq!((0..LEVELS).map(|level| waveform.cell(3, column, level) as usize).sum::<usize>(), 1);
++        }
++    }
++
++    #[test]
++    fn binary_is_fixed_length_plane_column_level_little_endian() {
++        let mut waveform = Waveform { cells: [0; CELLS] };
++        waveform.cells[0] = 0x1234;
++        waveform.cells[COLUMNS * LEVELS] = 0x1112;
++        waveform.cells[(COLUMNS + 2) * LEVELS + 3] = 0xabcd;
++        waveform.cells[2 * COLUMNS * LEVELS] = 0x5678;
++        waveform.cells[3 * COLUMNS * LEVELS] = 0x9abc;
++        waveform.cells[CELLS - 1] = 0x9876;
++        let bytes = waveform.packed_le();
++        assert_eq!(CELLS, 32_768);
++        assert_eq!(bytes.len(), 65_536);
++        assert_eq!(&bytes[..2], &[0x34, 0x12]);
++        assert_eq!(&bytes[16_384..16_386], &[0x12, 0x11]);
++        assert_eq!(&bytes[((COLUMNS + 2) * LEVELS + 3) * 2..][..2], &[0xcd, 0xab]);
++        assert_eq!(&bytes[32_768..32_770], &[0x78, 0x56]);
++        assert_eq!(&bytes[49_152..49_154], &[0xbc, 0x9a]);
++        assert_eq!(&bytes[65_534..], &[0x76, 0x98]);
++    }
++
++    #[test]
++    fn counters_saturate() {
++        let mut cells = [0; CELLS];
++        cells[0] = u16::MAX;
++        bump(&mut cells, 0, 0, 0);
++        assert_eq!(cells[0], u16::MAX);
++        cells[(3 * COLUMNS + 127) * LEVELS + 63] = u16::MAX;
++        bump(&mut cells, 3, 127, 63);
++        assert_eq!(cells[(3 * COLUMNS + 127) * LEVELS + 63], u16::MAX);
++    }
++}
+diff --git a/crates/pipeline/src/geometry.rs b/crates/pipeline/src/geometry.rs
+index 5d8a07489a81ea3a77564450beccbf7fcb431932..8b827bf0fe9498bb8e86275010064b093733c8e3 100644
+--- a/crates/pipeline/src/geometry.rs
++++ b/crates/pipeline/src/geometry.rs
+@@ -206,6 +206,17 @@ impl Frame {
+         (r.width(), r.height())
+     }
+ 
++    /// Resolve the crop on the original's EXIF-oriented pixel grid, independent of proxy sampling.
++    pub fn native_size_at(&self, original_w: usize, original_h: usize) -> Option<(f64, f64)> {
++        if original_w == 0 || original_h == 0 || self.view.is_some() {
++            return None;
++        }
++        let (w, h) = if self.orient.swaps_axes() { (original_h, original_w) } else { (original_w, original_h) };
++        let rect = self.crop.rect_px(w as f64, h as f64);
++        let size = (rect.width(), rect.height());
++        (size.0.is_finite() && size.1.is_finite() && size.0 > 0.0 && size.1 > 0.0).then_some(size)
++    }
++
+     pub fn fit(&self, max_w: usize, max_h: usize) -> (usize, usize) {
+         let a = self.aspect();
+         let (mw, mh) = (max_w.max(1) as f64, max_h.max(1) as f64);
+diff --git a/crates/pipeline/src/lib.rs b/crates/pipeline/src/lib.rs
+index 34bd402336fe6682be52a254fda253611ce9cfd2..35b6781936ecd18de42547d429e60df5ecae848a 100644
+--- a/crates/pipeline/src/lib.rs
++++ b/crates/pipeline/src/lib.rs
+@@ -234,6 +234,8 @@ impl RenderRequest {
+ }
+ 
+ pub struct Rendered {
++    /// Geometry used by this image render; cached stand-ins have none.
++    pub frame: Option<geometry::Frame>,
+     /// The result, 8-bit (for deep renders: `deep` reduced to 8 bits, display-encoded).
+     pub image: Rgba8,
+     pub histogram: Histogram,
+@@ -752,7 +754,7 @@ fn render_impl(src: Src<'_>, info: &SourceInfo, s: &DevelopSettings, req: &Rende
+         let image = deep.to_rgba8();
+         let histogram = Histogram::of_srgb8(&image);
+         lap("finish (deep)", &mut t);
+-        return Rendered { image, histogram, deep: Some(deep) };
++        return Rendered { frame: Some(frame.clone()), image, histogram, deep: Some(deep) };
+     }
+     let image = finish::finish(&prep, s, frame, info, req);
+     lap("finish", &mut t);
+@@ -778,7 +780,7 @@ fn render_impl(src: Src<'_>, info: &SourceInfo, s: &DevelopSettings, req: &Rende
+         }
+         lap("visualize hdr", &mut t);
+     }
+-    Rendered { image, histogram, deep: None }
++    Rendered { frame: Some(frame.clone()), image, histogram, deep: None }
+ }
+ 
+ /// The colour a colour-range mask would sample at normalized image point `p` (OkLab of the
+diff --git a/crates/ui-egui/src/render.rs b/crates/ui-egui/src/render.rs
+index e8c3a9078864408d008bd13374af4142c1113096..169a916804d0371946d97d4c7fc90c081f474f5b 100644
+--- a/crates/ui-egui/src/render.rs
++++ b/crates/ui-egui/src/render.rs
+@@ -1958,7 +1958,7 @@ mod color_image_tests {
+             frame: None,
+         };
+         let histogram = Histogram::of_srgb8(&image);
+-        let ok = Renderer::run_for(|| result(Ok(lightcraft_pipeline::Rendered { image: image.clone(), histogram, deep: None })), &None);
++        let ok = Renderer::run_for(|| result(Ok(lightcraft_pipeline::Rendered { frame: None, image: image.clone(), histogram, deep: None })), &None);
+         assert_eq!(ok.color.map(|c| c.pixels.clone()), Some(color_image(&image).pixels));
+         let failed = Renderer::run_for(|| result(Err("unreadable".into())), &None);
+         assert!(failed.color.is_none());
