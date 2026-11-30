@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-native-scope-menu-state"
+description = "Enables the set_native_scope_menu_state command without any pre-configured scope."
+commands.allow = ["set_native_scope_menu_state"]
+
+[[permission]]
+identifier = "deny-set-native-scope-menu-state"
+description = "Denies the set_native_scope_menu_state command without any pre-configured scope."
+commands.deny = ["set_native_scope_menu_state"]

@@ -33,6 +33,7 @@ import { RawApiError } from './rawApi';
 import { RawAdjustmentControls } from './RawAdjustmentControls';
 import type { JpegProfile } from './jpegProfile';
 import type { AssetHistograms, ImageHistograms } from './histogram';
+import type { ScopeView } from './shortcutDisplay';
 import { ScopePanel } from './ScopePanel';
 import { ScopeResizeHandle } from './ScopeResizeHandle';
 import { readScopePanelBasis, saveScopePanelBasis } from './scopeSizing';
@@ -158,7 +159,7 @@ export function AnshitsuPage() {
   const [viewerFocusMode, setViewerFocusMode] = useState(false);
   const exitToHomeRef = useRef<() => Promise<void>>(async () => {});
   const [scopePanelBasis, setScopePanelBasis] = useState(readScopePanelBasis);
-  const [scopeType, setScopeType] = useState<'histogram' | 'waveform' | 'parade' | 'vectorscope'>('histogram');
+  const [scopeType, setScopeType] = useState<ScopeView>('histogram');
   const [persistentBeforeAdjustments, setPersistentBeforeAdjustments] = useState(false);
   // Scope needs the effective Viewer state because the persistent choice omits held Backslash.
   const [viewerShowsBefore, setViewerShowsBefore] = useState(false);
@@ -1138,8 +1139,7 @@ export function AnshitsuPage() {
         <WorkspaceSection title={t('workspace.scope')} className="scope-section"
           style={{ '--scope-panel-basis': `${scopePanelBasis}%` } as CSSProperties}
           headerAction={<select className="scope-type-select" aria-label={t('workspace.scopeType')} value={usesLightcraft ? scopeType : 'histogram'}
-            onChange={event => setScopeType(event.currentTarget.value === 'waveform' || event.currentTarget.value === 'parade' || event.currentTarget.value === 'vectorscope'
-              ? event.currentTarget.value : 'histogram')}>
+            onChange={event => setScopeType(event.currentTarget.value as ScopeView)}>
             <option value="histogram">{t('workspace.histogram')}</option>
             {usesLightcraft && <option value="waveform">{t('workspace.waveform')}</option>}
             {usesLightcraft && <option value="parade">{t('workspace.rgbParade')}</option>}
@@ -1151,6 +1151,7 @@ export function AnshitsuPage() {
             waveform={usesLightcraft ? rawScopeData?.waveform ?? null : null}
             vectorscope={usesLightcraft ? rawScopeData?.vectorscope ?? null : null}
             view={usesLightcraft ? scopeType : 'histogram'}
+            selectView={setScopeType} canSelectAll={usesLightcraft}
             keyboardBlocked={(!editable && !usesLightcraft) || workspaceKeyboardBlocked} />
         </WorkspaceSection>
         <ScopeResizeHandle value={scopePanelBasis} onChange={setScopePanelBasis} onCommit={saveScopePanelBasis} label={t('workspace.resizeScope')} />

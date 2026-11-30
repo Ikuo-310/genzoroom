@@ -112,13 +112,15 @@ describe('shared Settings modal', () => {
       root = createRoot(host);
       root.render(<SettingsProvider><SettingsButton /></SettingsProvider>);
     });
+    const scopeShortcuts = { histogram: 'Numpad 7', waveform: 'Numpad 4', parade: 'Numpad 5',
+      vectorscope: 'Numpad 6', r: 'Numpad 1', g: 'Numpad 2', b: 'Numpad 3', yOnly: 'Numpad 0', scale: 'Numpad .' };
     expect(setMenuLanguage).toHaveBeenLastCalledWith('en', {
       copyAll: 'Ctrl+C', copySelected: 'Ctrl+Alt+C', paste: 'Ctrl+V', pasteSelected: 'Ctrl+Alt+V',
-    });
+    }, scopeShortcuts);
     await act(async () => changeAppLanguage('ja'));
     expect(setMenuLanguage).toHaveBeenLastCalledWith('ja', {
       copyAll: 'Ctrl+C', copySelected: 'Ctrl+Alt+C', paste: 'Ctrl+V', pasteSelected: 'Ctrl+Alt+V',
-    });
+    }, scopeShortcuts);
   });
   it('opens the existing Settings dialog from the native menu event without duplicating it', async () => {
     act(() => window.dispatchEvent(new Event('genzoroom:open-settings')));

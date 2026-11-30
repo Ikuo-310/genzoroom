@@ -29,6 +29,20 @@ export function formatShortcut(id: ShortcutId, platform: ShortcutPlatform = shor
   }).join(' / ');
 }
 
+export const scopeShortcutIds = {
+  histogram: 'scopeHistogram', waveform: 'scopeWaveform', parade: 'scopeParade', vectorscope: 'scopeVectorscope',
+  r: 'scopeRed', g: 'scopeGreen', b: 'scopeBlue', yOnly: 'scopeYOnly', scale: 'scopeScale',
+} as const satisfies Record<string, ShortcutId>;
+
+export type ScopeCommand = keyof typeof scopeShortcutIds;
+export type ScopeView = 'histogram' | 'waveform' | 'parade' | 'vectorscope';
+export type NativeScopeMenuShortcuts = Record<ScopeCommand, string>;
+
+export function formatNativeScopeMenuShortcuts(): NativeScopeMenuShortcuts {
+  return Object.fromEntries(Object.entries(scopeShortcutIds)
+    .map(([command, id]) => [command, formatShortcut(id)])) as NativeScopeMenuShortcuts;
+}
+
 export const nativeEditMenuShortcutIds = {
   copyAll: 'copySettings',
   copySelected: 'copySelection',

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { AdjustmentId } from './editing';
 import { isJpegAdjustmentId, type SliderAdjustmentId } from './adjustmentSliderIds';
-import { isNativeEditingTarget, sliderSteps } from './editShortcuts';
+import { isNativeEditingTarget, matchesShortcutKey, sliderSteps } from './editShortcuts';
 import {
   activateFromMouse, blurAdjustmentRange, enterAdjustmentRange, focusAdjustmentCategory,
   focusAdjustmentRange, isRegisteredAdjustment, keyboardAdjustment, leaveAdjustmentRange, clearAdjustmentFocusTarget,
@@ -11,6 +11,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import type { AdjustmentMenuPosition } from './AdjustmentContextMenu';
 import { isAlternateModifier } from './shortcutModifiers';
+import { scopeShortcutIds } from './shortcutDisplay';
 
 export type AdjustmentSliderMenuTarget = AdjustmentMenuPosition & { adjustmentId: AdjustmentId };
 export type OpenAdjustmentSliderMenu = (target: AdjustmentSliderMenuTarget) => void;
@@ -37,7 +38,7 @@ type Props = {
 };
 
 export const ADJUSTMENT_COMMIT_DELAY_MS = 500;
-const histogramNumpadCodes = new Set(['Numpad0', 'Numpad1', 'Numpad2', 'Numpad3', 'NumpadDecimal']);
+const scopeShortcutKeys = Object.values(scopeShortcutIds);
 
 export function AdjustmentSlider(props: Props) {
   const { t } = useTranslation();
@@ -175,7 +176,7 @@ export function AdjustmentSlider(props: Props) {
       if (!currentElement || keyboardAdjustment() !== currentElement) return;
       if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || isNativeEditingTarget(event.target)) return;
       // NumLock-off keypad keys carry arrow names, but their physical codes belong to ScopePanel.
-      if (histogramNumpadCodes.has(event.code)) return;
+      if (scopeShortcutKeys.some(id => matchesShortcutKey(event, id))) return;
       if (event.target instanceof HTMLInputElement && event.target.type === 'range' && !isRegisteredAdjustment(event.target)) return;
       // Outside-panel Shift navigation belongs to the selected operation panel.
       const panel = currentElement.closest('.develop-panel');

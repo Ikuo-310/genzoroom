@@ -12,7 +12,8 @@ Object.defineProperty(window, '__GENZOROOM_DESKTOP__', {
     const response = window.__TAURI_INTERNALS__.invoke('desktop_lifecycle', { message });
     if (message.kind === 'ready') return response.then(value => { genzoroomFrontendReady = true; return value; });
     return response;
-  }, setMenuLanguage: (language, shortcuts) => window.__TAURI_INTERNALS__.invoke('set_native_menu_language', { language, shortcuts }),
+  }, setMenuLanguage: (language, shortcuts, scopeShortcuts) => window.__TAURI_INTERNALS__.invoke('set_native_menu_language', { language, shortcuts, scopeShortcuts }),
+  setScopeMenuState: state => window.__TAURI_INTERNALS__.invoke('set_native_scope_menu_state', { state }),
   setEditMenuState: state => window.__TAURI_INTERNALS__.invoke('set_native_edit_menu_state', state) })
 });
 const showGenzoRoomStartupError = () => {

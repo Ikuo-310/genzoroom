@@ -3,14 +3,24 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { closeThumbnailPublicationStream, resumeThumbnailPublicationStream } from './thumbnailPublication';
-import type { NativeEditMenuShortcuts } from './shortcutDisplay';
+import type { NativeEditMenuShortcuts, NativeScopeMenuShortcuts, ScopeView } from './shortcutDisplay';
+
+export type NativeScopeMenuState = {
+  view: ScopeView;
+  enabled: boolean;
+  canSelectAll: boolean;
+  channels: { r: boolean; g: boolean; b: boolean };
+  yOnly: boolean;
+  scale: boolean;
+};
 
 type CloseGuard = { prepare: (retry?:boolean) => Promise<boolean>; resume: () => void; discard?:()=>Promise<void>; failureCode?:()=>string|undefined };
 type Message = { kind: 'ready' | 'restart' | 'close' } | { kind: 'closeResult'; requestId: string; saved: boolean; discarded?:true };
 declare global {
   interface Window { __GENZOROOM_DESKTOP__?: {
     respond: (message: Message) => Promise<void>;
-    setMenuLanguage?: (language: 'en' | 'ja', shortcuts: NativeEditMenuShortcuts) => Promise<void>;
+    setMenuLanguage?: (language: 'en' | 'ja', shortcuts: NativeEditMenuShortcuts, scopeShortcuts: NativeScopeMenuShortcuts) => Promise<void>;
+    setScopeMenuState?: (state: NativeScopeMenuState | null) => Promise<void>;
     setEditMenuState?: (state: { copyAll: boolean; copySelected: boolean; paste: boolean; pasteSelected: boolean }) => Promise<void>;
   } }
 }

@@ -103,6 +103,10 @@ describe('command shortcut bindings', () => {
     ['viewerOriginal', ']', 'BracketRight'],
     ['viewerBefore', '\\', 'Backslash'],
     ['stackEditedPreviewToggle', '\\', 'Backslash'],
+    ['scopeWaveform', 'ArrowLeft', 'Numpad4'],
+    ['scopeParade', 'Clear', 'Numpad5'],
+    ['scopeVectorscope', 'ArrowRight', 'Numpad6'],
+    ['scopeHistogram', 'Home', 'Numpad7'],
     ['scopeRed', 'End', 'Numpad1'],
     ['scopeGreen', 'ArrowDown', 'Numpad2'],
     ['scopeBlue', 'PageDown', 'Numpad3'],
@@ -125,8 +129,8 @@ describe('command shortcut bindings', () => {
   });
 
   it('does not match top-row digits or period as Scope commands', () => {
-    const ids: ShortcutId[] = ['scopeRed', 'scopeGreen', 'scopeBlue', 'scopeYOnly', 'scopeScale'];
-    for (const [key, code] of [['0', 'Digit0'], ['1', 'Digit1'], ['2', 'Digit2'], ['3', 'Digit3'], ['.', 'Period']]) {
+    const ids = Object.keys(shortcutBindings).filter(id => id.startsWith('scope')) as ShortcutId[];
+    for (const [key, code] of [...Array.from({ length: 8 }, (_, n) => [String(n), 'Digit' + n]), ['.', 'Period']]) {
       for (const id of ids) expect(matchesShortcut(event(key, { code }), id, 'other')).toBe(false);
     }
   });
@@ -135,7 +139,7 @@ describe('command shortcut bindings', () => {
     const value = event(']', { repeat: true, isComposing: true });
     Object.defineProperty(value, 'defaultPrevented', { value: true });
     expect(matchesShortcut(value, 'viewerOriginal', 'other')).toBe(true);
-    expect(Object.keys(shortcutBindings)).toHaveLength(43);
+    expect(Object.keys(shortcutBindings)).toHaveLength(47);
   });
 
   it('matches Gallery return only for unmodified G', () => {
@@ -169,7 +173,7 @@ describe('command shortcut bindings', () => {
       expect(matchesShortcut(event('D'), 'homeOpenSelected', platform)).toBe(true);
       expect(matchesShortcut(event('d'), 'homeOpenSelected', platform)).toBe(true);
     }
-    expect(Object.keys(shortcutBindings)).toHaveLength(43);
+    expect(Object.keys(shortcutBindings)).toHaveLength(47);
   });
   it('matches Export Queue only for unmodified Q regardless of case', () => {
     for (const platform of ['other', 'mac'] as const) {
@@ -178,7 +182,7 @@ describe('command shortcut bindings', () => {
         { shiftKey: true }, { ctrlKey: true }, { metaKey: true }, { altKey: true },
       ]) expect(matchesShortcut(event('Q', options), 'exportQueueToggle', platform)).toBe(false);
     }
-    expect(Object.keys(shortcutBindings)).toHaveLength(43);
+    expect(Object.keys(shortcutBindings)).toHaveLength(47);
   });
 
   it('binds thumbnail sizing to unmodified physical numpad add/subtract keys', () => {

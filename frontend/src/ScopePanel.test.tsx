@@ -179,12 +179,13 @@ describe('ScopePanel', () => {
     ['Numpad1', 'R'],
     ['Numpad2', 'G'],
     ['Numpad3', 'B'],
-  ])('%s exits Y Only without toggling %s, then toggles it on the next press', (code, label) => {
+  ])('%s leaves Y Only and %s unchanged until Y Only is switched off', (code, label) => {
     render(histogram(40, 90, 180, 100));
     numpad('Numpad0');
     expect(button('Y Only').getAttribute('aria-pressed')).toBe('true');
-    numpad(code);
-    expect(button('Y Only').getAttribute('aria-pressed')).toBe('false');
+    expect(numpad(code).defaultPrevented).toBe(false);
+    expect(button('Y Only').getAttribute('aria-pressed')).toBe('true');
+    numpad('Numpad0');
     expect(button(label).getAttribute('aria-pressed')).toBe('true');
     numpad(code);
     expect(button(label).getAttribute('aria-pressed')).toBe('false');
@@ -262,7 +263,7 @@ describe('ScopePanel', () => {
     expect(scaleToggle().getAttribute('aria-pressed')).toBe('false');
   });
 
-  it.each([true, false])('returns NumLock-off Numpad2 from Y Only without changing the slider (Scope first: %s)', (scopeFirst) => {
+  it.each([true, false])('leaves NumLock-off Numpad2 inert in Y Only without changing the slider (Scope first: %s)', (scopeFirst) => {
     const onChange = vi.fn<(value: number) => void>();
     renderWithAdjustmentSlider(scopeFirst, onChange);
     const range = host.querySelector<HTMLInputElement>('.adjustment-range')!;
@@ -270,13 +271,14 @@ describe('ScopePanel', () => {
 
     numpad('Numpad0', { key: 'Insert' }, range);
     expect(button('Y Only').getAttribute('aria-pressed')).toBe('true');
-    numpad('Numpad2', { key: 'ArrowDown' }, range);
-    expect(button('Y Only').getAttribute('aria-pressed')).toBe('false');
+    expect(numpad('Numpad2', { key: 'ArrowDown' }, range).defaultPrevented).toBe(false);
+    expect(button('Y Only').getAttribute('aria-pressed')).toBe('true');
     expect(button('R').getAttribute('aria-pressed')).toBe('true');
     expect(button('G').getAttribute('aria-pressed')).toBe('true');
     expect(button('B').getAttribute('aria-pressed')).toBe('true');
     expect(onChange).not.toHaveBeenCalled();
 
+    numpad('Numpad0', { key: 'Insert' }, range);
     numpad('Numpad2', { key: 'ArrowDown' }, range);
     expect(button('G').getAttribute('aria-pressed')).toBe('false');
     expect(button('R').getAttribute('aria-pressed')).toBe('true');

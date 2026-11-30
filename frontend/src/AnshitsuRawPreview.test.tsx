@@ -14,6 +14,7 @@ import * as editApi from './editStateApi';
 import * as queueApi from './exportQueueApi';
 import { rawSettings } from './test/rawSettings';
 import { rawHistoryResult, rawHistoryData, fakeRawHistory } from './test/rawHistory';
+import type { NativeScopeMenuState } from './DesktopLifecycle';
 import { DesktopLifecycleProvider } from './DesktopLifecycle';
 import { defaultRawDevelopmentPanelUi, RAW_DEVELOPMENT_PANEL_UI_KEY, updateSetting } from './appSettings';
 import { isJpegEditClipboard, readEditClipboard } from './editClipboard';
@@ -148,7 +149,95 @@ it('keeps the Native Histogram shortcut available and plots the adopted Native d
   expect(red.getAttribute('aria-pressed')).toBe('false');
 });
 
+function scopeKey(code: string, init: KeyboardEventInit = {}, target: EventTarget = window) {
+  const event = new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true, ...init });
+  act(() => target.dispatchEvent(event));
+  return event.defaultPrevented;
+}
+
+it('shares Scope operations across the selector, keypad and Native View menu without requesting Preview', async () => {
+  const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  const setScopeMenuState = vi.fn(async (_state: NativeScopeMenuState | null) => {});
+  window.__GENZOROOM_DESKTOP__ = { respond: vi.fn(async () => {}), setScopeMenuState };
+  const command = (id: string) => act(() => window.dispatchEvent(new Event('genzoroom:scope-' + id)));
+  const state = () => setScopeMenuState.mock.lastCall?.[0];
+  await mount();
+  expect(state()).toMatchObject({ view: 'histogram', enabled: true, canSelectAll: true, scale: false, yOnly: false });
+  const select = host.querySelector<HTMLSelectElement>('.scope-type-select')!;
+  const scale = () => host.querySelector<HTMLButtonElement>('.histogram-scale-toggle')!;
+  const previewCalls = vi.mocked(rawApi.rawPreview).mock.calls.length;
+  const syncCalls = setScopeMenuState.mock.calls.length;
+  command('histogram');
+  expect(setScopeMenuState).toHaveBeenCalledTimes(syncCalls);
+  expect(scopeKey('Digit4', { key: '4' })).toBe(false);
+  expect(scopeKey('Numpad4', { shiftKey: true })).toBe(false);
+  expect(scopeKey('Numpad4', { key: 'ArrowLeft' }, select)).toBe(false);
+  expect(scopeKey('Numpad4', { repeat: true })).toBe(true);
+  expect(select.value).toBe('histogram');
+  expect(scopeKey('Numpad4', { key: 'ArrowLeft' })).toBe(true);
+  expect(select.value).toBe('waveform');
+
+  command('r');
+  expect(state()?.channels.r).toBe(false);
+  command('yOnly');
+  expect(state()?.yOnly).toBe(true);
+  expect(host.querySelector<HTMLButtonElement>('.channel-r')?.disabled).toBe(true);
+  command('r');
+  expect(scopeKey('Numpad1')).toBe(false);
+  expect(state()).toMatchObject({ yOnly: true, channels: { r: false } });
+  scopeKey('Numpad0');
+  expect(state()).toMatchObject({ yOnly: false, channels: { r: false } });
+
+  command('scale');
+  expect(state()?.scale).toBe(true);
+  expect(scopeKey('Numpad5')).toBe(true);
+  expect(state()).toMatchObject({ view: 'parade', scale: true });
+  command('yOnly');
+  expect(state()?.yOnly).toBe(false);
+  expect(scopeKey('Numpad6')).toBe(true);
+  expect(state()).toMatchObject({ view: 'vectorscope', scale: false });
+  act(() => scale().click());
+  expect(state()?.scale).toBe(true);
+  expect(scopeKey('Numpad7')).toBe(true);
+  expect(state()).toMatchObject({ view: 'histogram', scale: false });
+  command('scale');
+  expect(scale().getAttribute('aria-pressed')).toBe('true');
+  command('vectorscope');
+  expect(state()).toMatchObject({ view: 'vectorscope', scale: true });
+  act(() => { select.value = 'waveform'; select.dispatchEvent(new Event('change', { bubbles: true })); });
+  expect(state()).toMatchObject({ view: 'waveform', scale: true });
+  expect(vi.mocked(rawApi.rawPreview)).toHaveBeenCalledTimes(previewCalls);
+
+  const modal = document.createElement('div');
+  modal.setAttribute('role', 'dialog');
+  act(() => document.body.append(modal));
+  await flush();
+  expect(state()?.enabled).toBe(false);
+  expect(scopeKey('Numpad7')).toBe(false);
+  act(() => modal.remove());
+  await flush();
+  expect(state()?.enabled).toBe(true);
+
+  act(() => window.dispatchEvent(new Event('genzoroom:open-settings')));
+  await flush();
+  expect(state()?.enabled).toBe(false);
+  command('histogram');
+  scopeKey('Numpad7');
+  expect(select.value).toBe('waveform');
+
+  act(() => root.render(<div data-gallery />));
+  await flush();
+  expect(state()).toBeNull();
+  const gallerySyncs = setScopeMenuState.mock.calls.length;
+  command('scale');
+  expect(scopeKey('Numpad7')).toBe(false);
+  expect(setScopeMenuState).toHaveBeenCalledTimes(gallerySyncs);
+  canvas.mockRestore();
+});
+
 it('offers RGB Parade on LightCraft without new previews and falls back to Histogram on JPEG', async () => {
+  const setScopeMenuState = vi.fn(async (_state: NativeScopeMenuState | null) => {});
+  window.__GENZOROOM_DESKTOP__ = { respond: vi.fn(async () => {}), setScopeMenuState };
   const densityImages: ImageData[] = [];
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => ({
     createImageData: (width: number, height: number) => ({ data: new Uint8ClampedArray(width * height * 4) }),
@@ -191,6 +280,11 @@ it('offers RGB Parade on LightCraft without new previews and falls back to Histo
   const jpegSelect = host.querySelector<HTMLSelectElement>('.scope-type-select')!;
   expect(jpegSelect.value).toBe('histogram');
   expect([...jpegSelect.options].map(option => option.value)).toEqual(['histogram']);
+  expect(setScopeMenuState).toHaveBeenLastCalledWith(expect.objectContaining({ view: 'histogram', canSelectAll: false }));
+  act(() => window.dispatchEvent(new Event('genzoroom:scope-vectorscope')));
+  for (const code of ['Numpad4', 'Numpad5', 'Numpad6']) expect(scopeKey(code)).toBe(false);
+  expect(scopeKey('Numpad7')).toBe(true);
+  expect(jpegSelect.value).toBe('histogram');
   expect(host.querySelector('.waveform-graph')).toBeNull();
   expect(host.querySelector('.vectorscope-graph')).toBeNull();
 });

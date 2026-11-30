@@ -62,6 +62,10 @@ This page lists the keyboard shortcuts available in GenzoRoom. Some shortcuts de
 | `X` | Toggle exclusion of the filmstrip photo | |
 | `Q` | Toggle the photo's Export Queue registration | |
 | `G` | Return to Gallery | |
+| `Numpad 4` | Select Waveform | LightCraft development only |
+| `Numpad 5` | Select RGB Parade | LightCraft development only |
+| `Numpad 6` | Select Vectorscope | LightCraft development only |
+| `Numpad 7` | Select Histogram | |
 | `Numpad 1` / `2` / `3` | Select the red / green / blue scope channel | |
 | `Numpad 0` | Switch the scope to luminance display | |
 | `Numpad .` | Switch the scope's vertical-axis scale | |

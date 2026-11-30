@@ -4,6 +4,7 @@ fn main() {
             "desktop_lifecycle",
             "set_native_menu_language",
             "set_native_edit_menu_state",
+            "set_native_scope_menu_state",
         ]),
     ))
     .expect("desktop build metadata failed")
