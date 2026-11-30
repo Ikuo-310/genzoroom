@@ -457,3 +457,13 @@ F2〜F5の各Commitは個別にレビューPASS済み。F1はローカル配置�
 変更はFrontendの`AnshitsuPage.tsx`、`RawAdjustmentControls.tsx`、`RawPointCurveControls.tsx`、関連test、`style.css`に限定される。Native、Backend、managed patch、manifest、MCP／HTTP契約に変更はない。Docker版にはポイントカーブ機能がないため本機能は対象外であり、既存Docker JPEG経路を変更していない。P3 Vectorscopeとは別工程である。
 
 実装工程では`RawPointCurveControls` focused tests 24件、TypeScript、Frontend production build、`git diff --check`が成功した。buildにはchunk sizeおよび依存パッケージの`use client`に関する警告があった。GitHub差分レビューはPASSで修正要求Findingなし。ユーザーはWindows Desktop実機表示を確認し、採用を承認した。差分レビューで既存Scope選択経路の再利用を確認したが、写真切替やBefore／After等をそれぞれ新規統合testで実証したとは扱わない。
+
+## 15. P3 Vectorscope実装完了・監査（2026-11-30）
+
+P3-0〜P3-7を完了。NativeはWhole Previewの表示用RGBA8からBT.709 Cb/Crを0.625で正規化し、Waveformと同じ最大100万サンプル走査で257×257 u32密度を集計する。契約はVectorscope 1。通常Whole MCPは第4 content、Backend HTTPは`application/vnd.genzoroom.raw-preview-v3`で、PNG | Histogram（4,100 bytes）| Waveform（65,536 bytes）| Vectorscope（264,196 bytes）を転送する。Scopeは`RawPreviewScopes`に一体保持し、既存Before／After、Draft／Full、Region Whole Surface、Cancel baseline、特殊Whole保持、写真／workspace失効の採用経路を利用する。JPEGはHistogramのみ。
+
+Windows DesktopのLightCraft Scope選択はHistogram、Waveform、RGB Parade、Vectorscope。JPEGはHistogramのみ。VectorscopeはCanvas2Dのグリーン単色・非ゼロP98 log密度、25／50／75／100%円、中心軸、75%六色ターゲット、123°スキントーンガイドを表示し、Normal／×5 MAG、resizeとDPR再描画に対応する。MAG状態はWaveform／Paradeから独立し、追加通信、専用Preview ownership、Recipe／History保存はない。既存のBefore／After、Draft／Full、Region Whole Surface、interaction Cancel baseline、特殊Whole時の同一文書Scope保持、写真／workspace切替時の失効、旧世代応答の拒否を含む採用経路を使う。詳細座標、MCP・HTTP固定長、artifact契約と由来は[確定計画書](VECTORSCOPE_INTEGRATION_PLAN.md)を参照する。
+
+正式managed patchは20 targets、+1904／−45行、SHA-256 `bf4f348a545c83d46e3c80daa747aa8b0212479df558490441a3256946d36b4a`。固定upstreamは`192ff72923c39e6623f2c7ff67ab3a119deb8071`。manifest／receiptのvectorscopeContract 1と配置EXE SHA-256はP3-2記録値に一致。責務索引と上流置換条件は[UPDATE_GUIDE](UPDATE_GUIDE.md)を正本とする。
+
+工程別テスト結果、Commit、P3-6監査、Finding F1／F2修正は[完了記録](../../development-notes.ja.md)に記録する。ユーザーは通常／×5表示、WB調整時の実用性、現行発光・補間・ガイドを実機受入済み。物理カラーチャート、独立した実機DPR変更、性能ベンチマークは未実施。P3-6の初回Low Finding 2件はテストだけで解消し、最終レビューはPASS、未解消Findingなし。

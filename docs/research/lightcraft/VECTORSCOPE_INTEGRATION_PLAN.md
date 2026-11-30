@@ -1,6 +1,8 @@
 # P3-0 Vectorscope統合の事前調査と実装計画
 
-2026-11-30。Windows Desktop版GenzoRoomのP3-0調査記録とP3-0Aで確定した仕様をまとめた計画文書。第2・3・8節は固定ソースから確認した事実、第4〜7節と第9節はGenzoRoomへの適用候補および確定仕様を記録する。描画の発光強度と補間の細部は実機確認後に調整する。
+**P3-0調査・P3-0A仕様確定時点の計画記録。P3-7完了時点ではP3-0〜P3-7を完了し、具体的実装仕様は後続節の完了記録を正本とする。**
+
+2026-11-30。Windows Desktop版GenzoRoomのP3-0調査記録とP3-0Aで確定した仕様をまとめた計画文書。第2・3・8節は固定ソースから確認した事実、第4〜7節と第9節はGenzoRoomへの適用候補および当時の確定仕様を記録する。初期調査、比較候補、未実装工程の記載は当時の記録である。描画パラメータは実機受入で採用済みであり追加調整は不要と判断した。
 
 ## 1. 調査対象と参照commit
 
@@ -223,3 +225,33 @@ Python側のfocused testはリポジトリ指定のWindows Python 3.14仮想環�
 | 小さいplotとclip | Scope領域の最小寸法・DPRで文字、円、ターゲット、×5表示の視認性を確認する。 |
 
 P3-0で確認したのは固定ソース・既存テストの内容、現行patchとの照合、転送容量の計算まで。候補の実MCP行、画面の密度・ターゲットの見え方、実Windows Desktop上の操作は後続工程で検証する。
+
+## 11. P3実装完了記録（2026-11-30）
+
+P3-0事前調査、P3-0A仕様確定、P3-1 Native集計／MCP、P3-2正式patch／artifact、P3-3 Backend転送、P3-4 Frontend受信・一体採用、P3-5 Canvas描画／UI／操作、P3-6実機受入・完了監査、P3-7文書追随を完了した。各工程Commit、focused test件数、artifact値、監査Findingと修正Commitは[`development-notes.ja.md`](../../development-notes.ja.md)に記録する。
+
+### 11.1 採用した最終契約
+
+Nativeは表示用sRGB RGBA8からBT.709係数でY′・Cb・Crを求め、0.625正規化後に257×257格子へ加算する。u32、行優先Little-endian、原点(128,128)、+Cb右・+Cr上。Alphaは無視する。色差をroundしてから原点を加減し、Rustの半整数roundはゼロから遠ざける。Waveformと同じサンプル走査を用い、最大100万サンプル。狭幅Waveform列展開でVectorscope密度を重複加算しない。
+
+通常Whole MCPはPNG image、Histogram metadata、Waveform text、Vectorscope textの順。契約番号はmanifest／receipt `vectorscopeContract: 1`、schema marker `genzoroom.vectorscopeContract: 1`、prefix `genzoroom-vectorscope-v1:`。Vectorscopeは264,196 bytes、352,264 Base64文字、末尾`==`。内部`_genzoroom_vectorscope`は公開metadataに残さない。特殊Wholeは既存2 contentでScope payloadなし。
+
+HTTP通常Wholeは`application/vnd.genzoroom.raw-preview-v3`、`X-Raw-Png-Bytes`でPNG境界を示す。bodyはPNG | Histogram 4,100 bytes | Waveform 65,536 bytes | Vectorscope 264,196 bytes。固定Scope末尾333,832 bytes、PNG最大17,825,792 bytes、通常body最大18,159,624 bytes。MCP Whole／Region／その他上限は24／13／1 MiB、metadata 16 KiB、probe stdout 26 MiB。最大合成JSON-RPC行は24,231,999 bytesで上限内。
+
+### 11.2 接続・表示
+
+BackendはVectorscopeのcontent順・型・prefix・文字数・padding／未使用bits・固定復号長を検証し、再集計やu32配列への展開をせずHTTPへ連結する。Frontend `rawApi.ts`は非整列offsetからLE u32を読み、必須`RawPreviewScopes`内の独立66,049要素`Uint32Array`として返す。画像と3種Scopeは既存のBefore／After、Draft／Full、Region Whole Surface、interaction Cancel baseline、特殊Whole Scope保持、写真／workspace失効を一体採用する。専用通信・Preview ownership・永続cacheは増やしていない。
+
+`VectorscopeGraph.tsx`は非ゼロP98、Log正規化、glow `min(1,0.05+0.85*d^0.8)`、グリーン単色、空bin透明。257格子のセル中心をplot座標に合わせる。Canvasは黒背景、円形plot、25／50／75／100%リング、軸、BT.709式による75%六色ターゲット、表示用123°スキントーン線、`lighter`合成、通常合成ラベル、線形補間、円形clip、Normal／×5 MAG、ResizeObserver／DPRを実装。密度画像はVectorscope data更新時に再生成し、MAG・resize・DPRでは再利用する。
+
+Scope selectorはLightCraft時にHistogram／Waveform／RGB Parade／Vectorscope。JPEGはHistogramのみ。日英表示名はVectorscope。MAGはWaveform／Paradeから独立し、既存NumPad Decimalを使う。Vectorscope選択中のNumPad 1／2／3／0は処理・消費しない。Scope設定はRecipe／Historyに保存しない。
+
+### 11.3 Artifact・受入・監査
+
+manifestがartifact identity／digest／契約番号の正本。正式patchは`native/lightcraft/patches/0001-v0.20.0-whole-frame.patch`、固定upstreamは`192ff72923c39e6623f2c7ff67ab3a119deb8071`、20 targets、47 hunks、+1904／−45行、SHA-256 `bf4f348a545c83d46e3c80daa747aa8b0212479df558490441a3256946d36b4a`。開発配置EXE SHA-256 `50374d6a4f84b94c113de5912d35877dac8bd5501423a923f23f31a8471096b3`、receiptはHistogram 1／Waveform 2／Vectorscope 1。
+
+ユーザー実機確認では既存Scope、Vectorscope通常／×5表示、関連操作、WB調整時の実用性を受入済み。発光強度、線形補間、ガイドは採用され、追加調整不要。物理カラーチャートによるターゲット位置、独立した実機DPR変更、性能ベンチマークは未確認。自動テストによる色票bin・描画座標・DPR再描画検証とは区別する。
+
+初回P3-6監査はLow Finding F1（採用密度からCanvas描画までのassertion不足）・F2（MAG時の中心・clip・外周・ターゲット座標assertion不足）で条件付きPASS。テスト2ファイルのみを修正し、Commit `5ac24e2035a6db5039f835ebaf5aef31bb87b94d`でレビューPASS、未解消Findingなし。実装コードは変更していない。P3-4／P3-5の試験・build結果はそれぞれの完了時記録であり、P3-6で再実行していない。ChromaForgeは設計参照のみで、直接移植・翻案、新規依存追加なし。
+
+初期調査・比較候補・各工程の時点依存の未実装記述は当時の履歴であり、本節の完了仕様を現行値として扱う。

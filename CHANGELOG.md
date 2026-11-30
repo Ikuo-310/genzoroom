@@ -11,6 +11,7 @@ Internal changes are omitted unless they affect users.
 - Windows Desktop displays a LightCraft Histogram for RAW and supported non-RAW photos, synchronized with development Previews and Before/After viewing.
 - Windows Desktop adds Waveform and RGB Parade scopes for LightCraft previews, with RGB or Y Only Waveform display and shared Normal / ×5 shadow magnification.
 - Windows Desktop displays a real-time, channel-aware Histogram behind the point-curve graph.
+- Windows Desktop adds a LightCraft Vectorscope with 75% color targets, a skin-tone guide and Normal / ×5 magnification. Its display follows the adopted Preview; Numpad Decimal toggles magnification.
 
 ### Fixed
 

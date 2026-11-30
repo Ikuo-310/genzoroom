@@ -1,5 +1,19 @@
 # GenzoRoom 開発ノート
 
+## Windows Desktop Vectorscope統合完了（2026-11-30）
+
+P3-0〜P3-7を完了した。工程CommitはP3-0 `8ab6e612014a8bd3160b03f616b4396afc218914`、P3-0A `bec7d5a4017c487a649688133ddc027e5c52611b`、P3-1 `d6411884a288214decbda7a4ef09fa565c33c4e6`、P3-1 Finding修正 `387cb47cba76456cc378ad247c9f3846d59e118e`、P3-2 `a7effdf5dd3ab94c678dcb5caad48be7e1c88af2`、容量境界 `8cfd6bc902592bc8da326cd398ecd8342bcd8e2b`、P3-3 `fdfcb079a9bba583161333f951833a449d3700b3`、P3-4 `f6ab3711c973b50d3eacd53889ce402ac2a15abd`、Sharpen fixture `ffb1e70f02a48b4df3f7d95652de71b617728ef6`、P3-5 `453d648db0299246e0002bebda5e1707a57de514`、日本語表示名・監査基準 `8654159ede9c535090b06a02dc2fa7ea7d408db3`、P3-6 Finding修正 `5ac24e2035a6db5039f835ebaf5aef31bb87b94d`。P3-7文書更新Commitを含む工程の詳細は[SCOPE_INTEGRATION §15](research/lightcraft/SCOPE_INTEGRATION.md#15-p3-vectorscope実装完了監査2026-11-30)を参照する。
+
+正式artifactは固定upstream `192ff72923c39e6623f2c7ff67ab3a119deb8071`、managed patch SHA-256 `bf4f348a545c83d46e3c80daa747aa8b0212479df558490441a3256946d36b4a`、20 targets、+1904／−45行。配置EXE SHA-256は`50374d6a4f84b94c113de5912d35877dac8bd5501423a923f23f31a8471096b3`。契約はHistogram 1／Waveform 2／Vectorscope 1。
+
+工程別検証は次のとおり。P3-1 Native focused 19件、P3-2 build.py focused 31件および容量テスト追加後32件、P3-3 Backend 327 passed／1 skippedおよび実EXE接続1件、P3-4受信・採用関連525件、Anshitsu／カーブ56件、Anshitsu Preview 160件、P3-5関連7ファイル256件および最終描画・ScopePanel再検証31件、P3-6 Finding修正で統合表示1件・Vectorscope描画5件が成功した。P3-4／P3-5のTypeScriptとproduction buildは成功。これらは工程別の異なる実行単位であり件数を合算しない。P3-6では製品buildや実機再確認を行っていない。
+
+P3-2最大容量fixtureではBase64本文24,207,372 bytes、metadata 16,384 bytes、JSON-RPC行24,231,999 bytes、24 MiB上限まで933,825 bytes。合成probe stdoutは24,232,165 bytes。実EXE probe結果と合成容量fixtureを区別する。
+
+P3-6初回監査はLow Finding F1（採用密度から描画までのassertion不足）とF2（MAG時座標assertion不足）により条件付きPASS。両方をテスト2ファイルで修正し、レビューPASS・未解消Finding 0件となった。ユーザーはWindows Desktopで通常／×5 MAG、関連操作、WB調整時の実用性を確認し、発光、補間、ガイドを採用。物理カラーチャート、実機での独立DPR変更、性能ベンチマークは未実施。座標・DPRは自動テストで検証した。
+
+ChromaForge固定参照は設計資料として利用し、直接移植・翻案および新規第三者依存の追加はない。詳細な契約、由来、現行描画仕様は[VECTORSCOPE_INTEGRATION_PLAN.md](research/lightcraft/VECTORSCOPE_INTEGRATION_PLAN.md)に記録する。
+
 ## Windows Desktop Native Editメニュー P2
 
 既存のFile／View／Helpメニューの間にEditを追加し、全設定コピー、項目選択コピー、通常ペースト、項目選択ペーストを接続した。日英の保存済み／実行中言語を既存Native menu language commandで反映する。4操作のshortcut表示は共通`shortcutBindings` registryと`formatShortcut()`から生成し、Primary／AlternateによりWindows／LinuxではCtrl／Alt、Mac表記では⌘／⌥となる。Native acceleratorは登録せず、Frontendがキーボードイベントを所有する。

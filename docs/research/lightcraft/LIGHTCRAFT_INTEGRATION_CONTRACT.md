@@ -1,6 +1,6 @@
 # GenzoRoom / LightCraft 恒久統合契約
 
-この文書は今後のLightCraft更新に共通する責務と接続の原則を定める。現行動作は [architecture](../../architecture.md)、v0.20.0の移植手順と履歴は [移植計画](LIGHTCRAFT_V020_UPGRADE_PLAN.md) を参照する。
+この文書は今後のLightCraft更新に共通する責務と接続の原則を定める。現行動作は[architecture](../../architecture.md)と[Vectorscope統合完了記録](SCOPE_INTEGRATION.md#15-p3-vectorscope実装完了監査2026-11-30)、v0.20.0の移植手順と履歴は[移植計画](LIGHTCRAFT_V020_UPGRADE_PLAN.md)を参照する。現行Native scope契約はHistogram 1／Waveform 2／Vectorscope 1。通常Wholeは4 content、Vectorscopeは第4 textの`genzoroom-vectorscope-v1:`に続く352,264文字で、復号後264,196 bytes。特殊Wholeは既存2 contentでscope binaryを転送しない。内部metadata fieldは公開応答前に取り除く。artifact gateはmanifest／receiptの契約・patch identity・実EXE SHAを照合し、build.pyがschema markerと実応答をprobeする。Backend admissionに独立schema marker検査は設けず、Preview応答時にcontent形状、固定長、paddingとBase64を検証する。旧契約fallbackはない。
 
 ## 責務境界
 
