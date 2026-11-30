@@ -623,6 +623,8 @@ it('maps Alternate pointer previews for Sharpening controls and restores the ord
   vi.mocked(rawApi.rawPreview).mockImplementation(async (_doc, sequence, _signal, kind = 'after', target) => ({
     blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence, kind,
     quality: target?.quality ?? 'full', scopeData: target?.sharpenPreview ? null : previewScopes(ordinaryHistogram, 40),
+    frame: { geometryId: 'a'.repeat(64), nativeWidth: 16, nativeHeight: 12, aspect: 4 / 3,
+      fullWidth: 16, fullHeight: 12, window: null },
   }));
   await mount();
   const ordinaryPath = host.querySelector('[data-channel="r"]')?.getAttribute('d');
