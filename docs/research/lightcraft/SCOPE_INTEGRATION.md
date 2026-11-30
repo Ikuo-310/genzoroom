@@ -467,3 +467,19 @@ Windows DesktopのLightCraft Scope選択はHistogram、Waveform、RGB Parade、V
 正式managed patchは20 targets、+1904／−45行、SHA-256 `bf4f348a545c83d46e3c80daa747aa8b0212479df558490441a3256946d36b4a`。固定upstreamは`192ff72923c39e6623f2c7ff67ab3a119deb8071`。manifest／receiptのvectorscopeContract 1と配置EXE SHA-256はP3-2記録値に一致。責務索引と上流置換条件は[UPDATE_GUIDE](UPDATE_GUIDE.md)を正本とする。
 
 工程別テスト結果、Commit、P3-6監査、Finding F1／F2修正は[完了記録](../../development-notes.ja.md)に記録する。ユーザーは通常／×5表示、WB調整時の実用性、現行発光・補間・ガイドを実機受入済み。物理カラーチャート、独立した実機DPR変更、性能ベンチマークは未実施。P3-6の初回Low Finding 2件はテストだけで解消し、最終レビューはPASS、未解消Findingなし。
+
+## 16. Scope操作経路の統合完了（2026-11-30）
+
+P3-7時点で未実装だったNative表示メニューとScope直接選択を、実装Commit [`b7fdd56`](https://github.com/Ikuo-310/genzoroom/commit/b7fdd56c51070171a1a05925950bb30747a4e9b7)で追加した。P3の集計、転送契約、描画、Scope lifecycle記録は変更していない。
+
+Windows Desktopの表示メニューに`スコープ`／`Scope`サブメニューを設け、Histogram、Waveform、RGB Parade、Vectorscope、RGB／Y Only、選択Scopeに応じた拡大操作をScopeパネルと同じ順序で並べる。ショートカットは共通registryから表示する。NumPad 4／5／6／7はWaveform／RGB Parade／Vectorscope／Histogramを選択し、既存NumPad 0〜3／DecimalはRGB／Y Only／拡大操作を行う。通常数字列には割り当てない。
+
+操作状態はScope選択を`AnshitsuPage`、RGB／Y Only／倍率を`ScopePanel`が所有する。Native menuはFrontend snapshotに基づく表示投影であり、Native clickは現在の暗室ownerへdispatchする。限定IPCでcheck、有効状態、動的倍率名を同期する。Windows Native CheckMenuItemがクリック時にcheckを自動反転するため、Frontend snapshot表示へ復元してからイベントを配送する。Native acceleratorは使わず、キーボード入力はFrontendが所有する。Scope切替は追加Preview要求を行わない。
+
+HistogramとWaveformではRGB／Y Onlyを操作でき、Y Only中はRGB操作を無効とする。NumPad 1〜3はY Onlyを解除せず、NumPad 0またはパネル／メニューから解除する。以前のRGB選択は保持する。Histogram Expanded、Waveform／RGB Parade MAG、Vectorscope MAGは独立した3系統で、Scope切替後も各状態を保持する。Vectorscope倍率は縦軸だけの拡大を意味しない。
+
+Windows DesktopのLightCraft経路ではRAWおよびNativeが受け付ける非RAW画像が全Scopeを利用できる。従来JPEG現像経路はHistogramのみで、利用できないNumPad 4〜6を処理・消費しない。ファイル形式だけからScope対応を決めず、現行development engine判定を使う。暗室外ではNative Scopeメニューを無効化する。既存JPEG fallbackとLightCraft復帰時の選択保持は変更していない。
+
+Focused testsはFrontend 105件、Tauri 7件成功。TypeScript、Frontend production build、Tauri compileも成功した。ユーザーはWindows DesktopでNative Scopeメニュー、NumPadによるScope切替、Y Only中のRGB無効化、割当済みScopeキーとNumLock OFF時のslider共存、LightCraft経由JPEGの全Scope利用を実機受入した。従来JPEG現像経路の実機確認は行っていない。
+
+GitHub差分レビューの初回判定は条件付きPASS。F1はY Only中のRGBキーを無効にする仕様への変更についてユーザーが現行方式を採用したためクローズ。F2はNumLock OFF時のslider干渉可能性で、割当済みScopeキーの干渉は実機で確認されず、NumPad 8のみsliderに作用した。NumPad 8は未割当で今回の対象外のため追加修正不要としてクローズした。すべての入力条件における競合を自動検証済みとは扱わない。最終判定PASS、未解消Finding 0件。

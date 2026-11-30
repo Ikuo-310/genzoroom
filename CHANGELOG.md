@@ -8,6 +8,9 @@ Internal changes are omitted unless they affect users.
 
 ### Added
 
+- Windows Desktop adds a Scope submenu to View for selecting Histogram, Waveform, RGB Parade and Vectorscope, changing RGB / Y Only display and toggling the current scope's magnification. Numpad 4 / 5 / 6 / 7 directly select Waveform / RGB Parade / Vectorscope / Histogram.
+
+
 - Windows Desktop displays a LightCraft Histogram for RAW and supported non-RAW photos, synchronized with development Previews and Before/After viewing.
 - Windows Desktop adds Waveform and RGB Parade scopes for LightCraft previews, with RGB or Y Only Waveform display and shared Normal / ×5 shadow magnification.
 - Windows Desktop displays a real-time, channel-aware Histogram behind the point-curve graph.
@@ -19,6 +22,9 @@ Internal changes are omitted unless they affect users.
 - Windows Desktop allows users to discard unconfirmed edits and leave the darkroom when an edit operation cannot be confirmed.
 
 ### Changed
+
+- In Histogram and Waveform, RGB channel controls are disabled while Y Only is active. Use Y Only to return to the previously selected RGB channels.
+
 
 - Windows Desktop RAW edits now use History as the single save path.
 - Histogram uses a black plot background and an expanded plotting area with closer axis labels. Scope data remains aligned with the displayed Preview during temporary special previews and is restored with the corresponding baseline when an operation is cancelled.

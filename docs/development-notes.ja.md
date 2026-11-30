@@ -1,5 +1,15 @@
 # GenzoRoom 開発ノート
 
+## Scope操作メニュー・ショートカット統合完了（2026-11-30）
+
+実装Commit `b7fdd56c51070171a1a05925950bb30747a4e9b7`。Windows Desktopの表示メニューに日英のScopeサブメニューを追加し、NumPad 4／5／6／7でWaveform／RGB Parade／Vectorscope／Histogramを直接選択できるようにした。既存のNumPad 0〜3／Decimal操作もNativeメニューから実行でき、共通shortcut registryに基づく表記、選択チェック、有効状態、倍率状態をFrontendから同期する。状態所有者はScope選択が`AnshitsuPage`、RGB／Y Only／3系統の倍率が`ScopePanel`のままで、Scope操作による追加Preview要求はない。
+
+Y Only中はRGB操作を無効にし、RGBキーではY Onlyを解除しない仕様をユーザー実機確認後に採用した。解除後は以前のRGB選択を保つ。LightCraft現像ではWindows Desktop上のRAWおよびNative対応非RAWを全Scopeで扱える。従来JPEG現像経路はHistogramのみで、暗室外のNative Scopeメニューは無効になる。
+
+Frontend focused testsはshortcut／ScopePanel／設定／slider 99件、暗室統合6件の計105件成功。Tauriメニューfocused tests 7件成功。TypeScript、Frontend production build、Tauri compile、`git diff --check`も成功した。Backend、LightCraft、MCP／HTTP契約は変更なし。
+
+GitHub差分レビューのF1（Y Only中のRGB仕様）とF2（NumLock OFF時のslider干渉可能性）は、ユーザーのWindows Desktop実機確認と仕様判断により追加修正不要としてクローズ。割当済みScopeキーによるslider干渉は実機で確認されず、NumPad 8は未割当キーとして今回の対象外。全入力条件で競合が否定されたとは扱わない。最終判定PASS、未解消Finding 0件。Docker版の従来JPEG現像経路はこの実機受入では未確認で、関連自動テストでHistogram限定とNumPad 4〜6の非消費を確認した。
+
 ## Windows Desktop Vectorscope統合完了（2026-11-30）
 
 P3-0〜P3-7を完了した。工程CommitはP3-0 `8ab6e612014a8bd3160b03f616b4396afc218914`、P3-0A `bec7d5a4017c487a649688133ddc027e5c52611b`、P3-1 `d6411884a288214decbda7a4ef09fa565c33c4e6`、P3-1 Finding修正 `387cb47cba76456cc378ad247c9f3846d59e118e`、P3-2 `a7effdf5dd3ab94c678dcb5caad48be7e1c88af2`、容量境界 `8cfd6bc902592bc8da326cd398ecd8342bcd8e2b`、P3-3 `fdfcb079a9bba583161333f951833a449d3700b3`、P3-4 `f6ab3711c973b50d3eacd53889ce402ac2a15abd`、Sharpen fixture `ffb1e70f02a48b4df3f7d95652de71b617728ef6`、P3-5 `453d648db0299246e0002bebda5e1707a57de514`、日本語表示名・監査基準 `8654159ede9c535090b06a02dc2fa7ea7d408db3`、P3-6 Finding修正 `5ac24e2035a6db5039f835ebaf5aef31bb87b94d`。Scope統合の実装・監査概要は[SCOPE_INTEGRATION §15](research/lightcraft/SCOPE_INTEGRATION.md#15-p3-vectorscope実装完了監査2026-11-30)を参照する。

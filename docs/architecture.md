@@ -2195,3 +2195,11 @@ Windows RAW edit saves use History endpoints and receipts for initialization, ed
 Explicit Workspace discard releases the current Workspace through the existing Backend discard path. It does not require pending Native Interaction completion, Native Cancel success, a confirmed History save, or proof that only Draft state exists. Already persisted Recipe and History remain stored.
 
 Curve, Mixer and Point Color Begin responses use their interaction contract: workspaceId, assetId, handle, generation, documentToken, revision and interactionId. They do not require the ordinary document response's `sourceWbMode`. Ordinary document and WB copy/paste validation remain separate.
+
+## Scope操作とNative Viewメニュー
+
+Windows Desktopの暗室では、Scope選択状態を`AnshitsuPage`が、RGBチャンネル、Y Only、Histogram Expanded、Waveform／Parade MAG共有状態、Vectorscope MAG状態を`ScopePanel`が所有する。Scope selector、中央shortcut registry、Native View → Scopeメニューは同じScopePanel操作関数を使う。切替で倍率状態を初期化せず、Scope操作からPreview要求を追加しない。
+
+`desktop/src/scope_menu.rs`は表示用Native menu itemと、Frontendから受け取った現在状態のsnapshotを管理する。snapshotは製品操作状態の独立所有者ではない。`set_native_scope_menu_state`はScope選択と排他的check、RGB／Y Only可否、現在の倍率checkと選択Scopeに応じたラベルを反映する。利用可否はFrontendのdevelopment engineおよびworkspace guardから決まり、暗室終了やWebView再読込ではメニューを無効化する。Native itemのcheck反転はclick時のイベントを配送する間だけであり、Frontend snapshotへ戻す。メニュー項目にNative acceleratorは登録せず、キーボードイベントをFrontendが処理する。状態通知は採用Scope表示状態の変更時に行い、Previewデータ更新ごとのメニュー通信は行わない。
+
+NumPad 4／5／6／7は`frontend/src/editShortcuts.ts`の中央registryにあり、`shortcutDisplay.ts`でNative表示を整形する。利用不可Scopeや操作blocked中の入力は実行・消費しない。`AdjustmentSlider.tsx`はregistry上のScopeキーを参照して、NumLock OFFの物理テンキーコードと独自range矢印処理の競合を避ける。Y Only中はRGB操作を無効化し、NumPad 0で解除すると既存のRGB選択を復元する。JPEG現像経路で利用できるのはHistogramのみ。Scope選択可否はファイル拡張子ではなく現行development engineで決まる。

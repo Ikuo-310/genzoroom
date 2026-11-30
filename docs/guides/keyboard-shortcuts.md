@@ -66,9 +66,9 @@ This page lists the keyboard shortcuts available in GenzoRoom. Some shortcuts de
 | `Numpad 5` | Select RGB Parade | LightCraft development only |
 | `Numpad 6` | Select Vectorscope | LightCraft development only |
 | `Numpad 7` | Select Histogram | |
-| `Numpad 1` / `2` / `3` | Select the red / green / blue scope channel | |
+| `Numpad 1` / `2` / `3` | Select the red / green / blue scope channel | Histogram / Waveform, unless Y Only is active |
 | `Numpad 0` | Switch the scope to luminance display | |
-| `Numpad .` | Switch the scope's vertical-axis scale | |
+| `Numpad .` | Toggle Expanded / ×5 magnification for the selected scope | Vectorscope magnifies the scope display, not only its vertical axis |
 
 ## Stack Management
 
