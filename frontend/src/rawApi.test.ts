@@ -27,12 +27,26 @@ function waveformBytes() {
   view.setUint16(32767 * 2, 65535, true);
   return bytes;
 }
+function vectorscopeBytes() {
+  const bytes = new Uint8Array(264196), view = new DataView(bytes.buffer);
+  view.setUint32(0, 0x89abcdef, true);
+  view.setUint32(1234 * 4, 0x10203040, true);
+  view.setUint32(bytes.byteLength - 4, 0xfedcba98, true);
+  return bytes;
+}
+function joinBytes(...parts: Uint8Array<ArrayBuffer>[]) {
+  const result = new Uint8Array(parts.reduce((total, part) => total + part.byteLength, 0));
+  let offset = 0;
+  for (const part of parts) { result.set(part, offset); offset += part.byteLength; }
+  return result;
+}
 function response(patch: Record<string, string> = {}, bytes: Uint8Array<ArrayBuffer> = png,
   bodyOverride?: Uint8Array<ArrayBuffer>) {
   const special = patch['X-Raw-Mode'] === 'crop-edit' || patch['X-Raw-Sharpen-Preview'] !== undefined
     || patch['X-Raw-Point-Color-Range-Index'] !== undefined;
-  const body = bodyOverride ?? (special ? bytes : new Uint8Array([...bytes, ...histogramBytes({ [1024]: 1 }), ...waveformBytes()]));
-  return new Response(body, { headers: { 'Content-Type': 'application/vnd.genzoroom.raw-preview-v2', 'X-Raw-Png-Bytes': String(bytes.length), 'X-Raw-Generation': '1',
+  const body = bodyOverride ?? (special ? bytes : joinBytes(bytes, histogramBytes({ [1024]: 1 }), waveformBytes(), vectorscopeBytes()));
+  return new Response(body, { headers: { 'Content-Type': 'application/vnd.genzoroom.raw-preview-v3', 'Content-Length': String(body.byteLength),
+    'X-Raw-Png-Bytes': String(bytes.length), 'X-Raw-Generation': '1',
     'X-Raw-Token': doc.documentToken, 'X-Raw-Revision': '2', 'X-Raw-Serial': '3',
     'X-Raw-Epoch': '1', 'X-Raw-Sequence': '1', 'X-Raw-Width': '16', 'X-Raw-Height': '12',
     ...patch } });
@@ -105,8 +119,8 @@ describe('RAW point curve readback contract', () => {
 it('splits a binary Whole Preview into PNG and independently decoded scopes', async () => {
   const testPng = new Uint8Array([...png, 42]);
   const histogram = histogramBytes({ 4: 17, 260: 23, 516: 31, 772: 41, 1024: 192 });
-  const waveform = waveformBytes();
-  vi.stubGlobal('fetch', vi.fn(async () => response({}, testPng, new Uint8Array([...testPng, ...histogram, ...waveform]))));
+  const waveform = waveformBytes(), vectorscope = vectorscopeBytes();
+  vi.stubGlobal('fetch', vi.fn(async () => response({}, testPng, joinBytes(testPng, histogram, waveform, vectorscope))));
   const frame = await rawPreview(doc, 3, new AbortController().signal);
   expect(frame.blob.type).toBe('image/png');
   const pngBytes = await new Promise<ArrayBuffer>((resolve, reject) => {
@@ -130,6 +144,11 @@ it('splits a binary Whole Preview into PNG and independently decoded scopes', as
   expect(frame.scopeData?.waveform[30000]).toBe(12345);
   expect(frame.scopeData?.waveform[32767]).toBe(65535);
   expect(frame.scopeData?.waveform.buffer.byteLength).toBe(65536);
+  expect(frame.scopeData?.vectorscope).toHaveLength(257 * 257);
+  expect(frame.scopeData?.vectorscope[0]).toBe(0x89abcdef);
+  expect(frame.scopeData?.vectorscope[1234]).toBe(0x10203040);
+  expect(frame.scopeData?.vectorscope.at(-1)).toBe(0xfedcba98);
+  expect(frame.scopeData?.vectorscope.buffer.byteLength).toBe(264196);
   const histogramChannels = [frame.scopeData!.histogram.r, frame.scopeData!.histogram.g,
     frame.scopeData!.histogram.b, frame.scopeData!.histogram.y];
   expect(histogramChannels.map(channel => channel.buffer.byteLength)).toEqual([1024, 1024, 1024, 1024]);
@@ -137,21 +156,22 @@ it('splits a binary Whole Preview into PNG and independently decoded scopes', as
 });
 it('rejects a PNG signature completed by the first Histogram byte', async () => {
   const shortPng = png.subarray(0, 7);
-  const body = new Uint8Array([...shortPng, ...histogramBytes({ 0: 10 }), ...waveformBytes()]);
+  const body = joinBytes(shortPng, histogramBytes({ 0: 10 }), waveformBytes(), vectorscopeBytes());
   const res = response({}, shortPng, body);
-  expect(res.headers.get('content-type')).toBe('application/vnd.genzoroom.raw-preview-v2');
+  expect(res.headers.get('content-type')).toBe('application/vnd.genzoroom.raw-preview-v3');
   expect(res.headers.get('x-raw-png-bytes')).toBe('7');
   expect(res.headers.get('x-raw-token')).toBe(doc.documentToken);
   expect(res.headers.get('x-raw-generation')).toBe(String(doc.generation));
   expect(res.headers.get('x-raw-revision')).toBe(String(doc.revision));
   expect(res.headers.get('x-raw-serial')).toBe('3');
-  expect(body.length).toBe(7 + 69636);
+  expect(body.length).toBe(7 + 333832);
   expect(body.subarray(0, 8)).toEqual(png);
   vi.stubGlobal('fetch', vi.fn(async () => res));
   await expect(rawPreview(doc, 3, new AbortController().signal)).rejects.toThrow();
 });
 it.each([
   { 'Content-Type': 'image/png' }, { 'Content-Type': 'application/vnd.genzoroom.raw-preview-v1' },
+  { 'Content-Type': 'application/vnd.genzoroom.raw-preview-v2' },
   { 'X-Raw-Png-Bytes': '' }, { 'X-Raw-Png-Bytes': '0' },
   { 'X-Raw-Png-Bytes': '-1' }, { 'X-Raw-Png-Bytes': '1.5' }, { 'X-Raw-Png-Bytes': '1e2' },
   { 'X-Raw-Png-Bytes': '9007199254740992' }, { 'X-Raw-Png-Bytes': '17825793' }, { 'Content-Length': '1' },
@@ -165,15 +185,26 @@ it('rejects a missing PNG length header', async () => {
   }));
   await expect(rawPreview(doc, 3, new AbortController().signal)).rejects.toThrow();
 });
-it('rejects old-size, truncated Y plane, or extra Whole Preview scope bytes', async () => {
+it('rejects old-size, truncated Scope data, missing Vectorscope, or extra Whole Preview scope bytes', async () => {
   const full = response();
   const allBytes = new Uint8Array(await full.arrayBuffer());
   const oldThreePlaneBody = new Uint8Array([...png, ...histogramBytes(), ...new Uint8Array(49152)]);
   const truncatedYBody = new Uint8Array([...png, ...histogramBytes(), ...waveformBytes().subarray(0, 49152 + 8192)]);
-  for (const body of [oldThreePlaneBody, truncatedYBody, allBytes.slice(0, -1), new Uint8Array([...allBytes, 0])]) {
+  const missingVectorscope = joinBytes(png, histogramBytes(), waveformBytes());
+  for (const body of [oldThreePlaneBody, truncatedYBody, missingVectorscope, allBytes.slice(0, -1), joinBytes(allBytes, new Uint8Array([0]))]) {
     vi.stubGlobal('fetch', vi.fn(async () => response({}, png, body)));
     await expect(rawPreview(doc, 3, new AbortController().signal)).rejects.toThrow();
   }
+});
+it('accepts a maximum-size ordinary Whole body while keeping the PNG boundary', async () => {
+  const maximumPng = new Uint8Array(17 * 1024 * 1024);
+  maximumPng.set(png);
+  const body = joinBytes(maximumPng, histogramBytes(), waveformBytes(), vectorscopeBytes());
+  vi.stubGlobal('fetch', vi.fn(async () => response({ 'Content-Length': String(18_159_624) }, maximumPng, body)));
+  const frame = await rawPreview(doc, 3, new AbortController().signal);
+  expect(body.byteLength).toBe(18_159_624);
+  expect(frame.blob.size).toBe(maximumPng.byteLength);
+  expect(frame.scopeData?.vectorscope.at(-1)).toBe(0xfedcba98);
 });
 it('returns targeted curve readback before requesting the matching interaction preview', async () => {
   const interactionId = 'd'.repeat(32), points = [{ x: .2, y: .4 }];

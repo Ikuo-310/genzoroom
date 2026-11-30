@@ -208,7 +208,8 @@ it('decodes an explicit Whole descriptor through the same bounded display queue 
   h.overlay.offer({ planGeneration: 1, item: { mode: 'whole', quality: 'draft', identity: request.identity,
     documentRevision: request.documentRevision, viewGeneration: request.viewGeneration, requestId: 'f'.repeat(32), maxSide: 2000 },
     result: { operation: 'whole', frame: { blob: new Blob(['whole']), width: 2000, height: 1500, epoch: 1, sequence: 1,
-      kind: 'after', quality: 'draft', scopeData: { histogram: { ...histogram, samples: 1 }, waveform },
+      kind: 'after', quality: 'draft', scopeData: { histogram: { ...histogram, samples: 1 }, waveform,
+        vectorscope: Uint32Array.from({ length: 257 * 257 }, (_, index) => index === 73 ? 73_000_007 : 0) },
       frame: { ...h.getOwner().geometry, fullWidth: 2000, fullHeight: 1500, aspect: 4/3, window: null } } } });
   h.overlay.offer(region);
   expect(h.decode).toHaveBeenCalledTimes(1); h.decodes[0].resolve(); await tick();
@@ -218,6 +219,7 @@ it('decodes an explicit Whole descriptor through the same bounded display queue 
   expect(h.overlay.display!.wholeAfter.frame.fullWidth).toBe(2000);
   expect(h.overlay.display!.wholeAfter.scopeData?.histogram?.r[73]).toBe(5);
   expect(h.overlay.display!.wholeAfter.scopeData?.waveform[73]).toBe(73);
+  expect(h.overlay.display!.wholeAfter.scopeData?.vectorscope[73]).toBe(73_000_007);
   expect(h.overlay.display!.wholeAfter.url).not.toBe(h.bases().after.url);
   h.overlay.clear(); expect(h.urls.size).toBe(1);
 });

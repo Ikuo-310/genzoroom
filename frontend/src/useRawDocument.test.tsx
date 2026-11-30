@@ -51,7 +51,8 @@ function deferred<T>() {
 }
 function previewScopes(histogram: Omit<api.RawPreviewScopes['histogram'], 'samples'>, marker: number): api.RawPreviewScopes {
   const waveform = new Uint16Array(32768); waveform[marker] = marker;
-  return { histogram: { ...histogram, samples: marker }, waveform };
+  const vectorscope = new Uint32Array(257 * 257); vectorscope[marker] = marker * 100_000 + 7;
+  return { histogram: { ...histogram, samples: marker }, waveform, vectorscope };
 }
 beforeEach(() => {
   vi.mocked(api.readRawHistory).mockReset().mockImplementation(async doc => rawHistoryData(doc));
@@ -101,7 +102,7 @@ it('connects Region only explicitly and clears document-owned candidates on phot
   vi.mocked(api.openRawDocument).mockImplementation(async (workspaceId, assetId) => ({ workspaceId, assetId,
     handle: '2'.repeat(32), generation: 1, documentToken: 'c'.repeat(32), revision: 1 }));
   vi.mocked(api.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1,
-    scopeData: { histogram: { ...histogram, samples: 0 }, waveform: new Uint16Array(32768) },
+    scopeData: { histogram: { ...histogram, samples: 0 }, waveform: new Uint16Array(32768), vectorscope: new Uint32Array(257 * 257) },
     frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4/3,
       fullWidth: 16, fullHeight: 12, window: null } });
   vi.mocked(api.rawRegion).mockImplementation(async (_doc, target) => ({ operation: 'render',
@@ -1016,15 +1017,18 @@ describe('RAW native Before cache', () => {
     expect(current?.url).not.toBe(previousUrl);
     expect(current?.scopeData?.histogram?.r[87]).toBe(9);
     expect(current?.scopeData?.waveform[87]).toBe(87);
+    expect(current?.scopeData?.vectorscope[87]).toBe(8_700_007);
     const replayed = deferred<api.RawFrame>();
     vi.mocked(api.rawPreview).mockReturnValueOnce(replayed.promise);
     act(() => current!.cancelCurveInteraction()); await flush();
     expect(current?.scopeData?.histogram?.r[12]).toBe(3);
     expect(current?.scopeData?.waveform[12]).toBe(12);
+    expect(current?.scopeData?.vectorscope[12]).toBe(1_200_007);
     await act(async () => { replayed.resolve({ blob: new Blob(['replayed']), width: 16, height: 12, epoch: 1, sequence: 4,
       scopeData: previewScopes(draftHistogram, 87) }); await flush(); });
     expect(current?.scopeData?.histogram?.r[87]).toBe(9);
     expect(current?.scopeData?.waveform[87]).toBe(87);
+    expect(current?.scopeData?.vectorscope[87]).toBe(8_700_007);
   });
   it('clears an interaction Scope when the restored baseline has none', async () => {
     const draftHistogram = { r: new Uint32Array(256), g: new Uint32Array(256), b: new Uint32Array(256), y: new Uint32Array(256) };
@@ -1160,6 +1164,7 @@ describe('RAW native Before cache', () => {
     await render('scope-sync'); await flush();
     expect(current?.scopeData?.histogram.r[30]).toBe(3);
     expect(current?.scopeData?.waveform[30]).toBe(30);
+    expect(current?.scopeData?.vectorscope[30]).toBe(3_000_007);
     await render('scope-sync', true); await flush();
     expect(current?.beforeStatus).toBe('loading');
     expect(current?.scopeData).toBeUndefined();
@@ -1168,6 +1173,7 @@ describe('RAW native Before cache', () => {
       frame: { geometryId: 'a'.repeat(64), nativeWidth: 4000, nativeHeight: 3000, aspect: 4 / 3, fullWidth: 16, fullHeight: 12, window: null } }); await flush(); });
     expect(current?.scopeData?.histogram.r[90]).toBe(9);
     expect(current?.scopeData?.waveform[90]).toBe(90);
+    expect(current?.scopeData?.vectorscope[90]).toBe(9_000_007);
     act(() => current!.changeControls({ 'light.exposure': 0.5 }));
     expect(current?.beforeStatus).toBe('ready');
     expect(current?.beforeUrl).toBeUndefined();
@@ -1179,6 +1185,7 @@ describe('RAW native Before cache', () => {
     await render('scope-sync', false); await flush();
     expect(current?.scopeData?.histogram.r[30]).toBe(3);
     expect(current?.scopeData?.waveform[30]).toBe(30);
+    expect(current?.scopeData?.vectorscope[30]).toBe(3_000_007);
   });
 
   it('keeps the Workspace across Asset effects and releases it on hook unmount', async () => {
@@ -1476,6 +1483,7 @@ describe('RAW document lifetime', () => {
     expect(vi.mocked(api.rawPreview).mock.calls.at(-1)?.[4]).not.toHaveProperty('pointColorRangeIndex');
     expect(current?.scopeData?.histogram?.g[73]).toBe(7);
     expect(current?.scopeData?.waveform[73]).toBe(73);
+    expect(current?.scopeData?.vectorscope[73]).toBe(7_300_007);
     act(() => current!.setPointColorRangeIndex(0)); await flush();
     act(() => current!.updatePointColorInteraction(24));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 65)); }); await flush();
@@ -1525,9 +1533,11 @@ describe('RAW document lifetime', () => {
     expect(vi.mocked(api.rawPreview).mock.calls.at(-1)?.[4]?.sharpenPreview).toBe('detail');
     expect(current?.scopeData?.histogram.r[21]).toBe(4);
     expect(current?.scopeData?.waveform[21]).toBe(21);
+    expect(current?.scopeData?.vectorscope[21]).toBe(2_100_007);
     act(() => current!.setSharpenPreview(null)); await flush();
     expect(current?.scopeData?.histogram.r[82]).toBe(8);
     expect(current?.scopeData?.waveform[82]).toBe(82);
+    expect(current?.scopeData?.vectorscope[82]).toBe(8_200_007);
     await render('different-photo'); await flush();
     expect(current?.scopeData).toBeUndefined();
   });

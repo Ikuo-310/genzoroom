@@ -22,7 +22,8 @@ import './style.css';
 
 function previewScopes(histogram: Omit<rawApi.RawPreviewScopes['histogram'], 'samples'>, marker: number): rawApi.RawPreviewScopes {
   const waveform = new Uint16Array(32768); waveform[marker] = marker;
-  return { histogram: { ...histogram, samples: marker }, waveform };
+  const vectorscope = new Uint32Array(257 * 257); vectorscope[marker] = marker * 100_000 + 7;
+  return { histogram: { ...histogram, samples: marker }, waveform, vectorscope };
 }
 
 const base: AssetDetail = { id: '12345678-1234-4234-9234-123456789abc', filename: 'a.DNG',
@@ -150,9 +151,9 @@ it('keeps the Native Histogram shortcut available and plots the adopted Native d
 it('offers RGB Parade on LightCraft without new previews and falls back to Histogram on JPEG', async () => {
   const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => null as never);
   const r = new Uint32Array(256), g = new Uint32Array(256), b = new Uint32Array(256), y = new Uint32Array(256);
-  const waveform = previewScopes({ r, g, b, y }, 42).waveform;
+  const { waveform, vectorscope } = previewScopes({ r, g, b, y }, 42);
   vi.mocked(rawApi.rawPreview).mockResolvedValue({ blob: new Blob(['png']), width: 16, height: 12, epoch: 1, sequence: 1,
-    scopeData: { histogram: { r, g, b, y, samples: 1 }, waveform } });
+    scopeData: { histogram: { r, g, b, y, samples: 1 }, waveform, vectorscope } });
   await mount();
   const select = host.querySelector<HTMLSelectElement>('.scope-type-select')!;
   expect([...select.options].map(option => option.value)).toEqual(['histogram', 'waveform', 'parade']);

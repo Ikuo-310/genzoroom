@@ -20,7 +20,7 @@ export type RawDisplayTarget = { quality: 'draft' | 'full'; mode: 'whole' | 'cro
   pointColorRangeIndex?: number; sharpenPreview?: 'grayscale' | 'detail' | 'mask' };
 export type RawCropDisplay = { canonicalGeometry: { crop: RawCrop; orientation: string }; bitmapSpace: 'oriented-warped-unstraightened-flipped'; settingsFingerprint: string };
 export type RawHistogram = Histogram & { samples: number };
-export type RawPreviewScopes = { histogram: RawHistogram; waveform: Uint16Array };
+export type RawPreviewScopes = { histogram: RawHistogram; waveform: Uint16Array; vectorscope: Uint32Array };
 export type RawFrame = { blob: Blob; width: number; height: number; epoch: number; sequence: number; kind?: 'before' | 'after'; key?: string;
   quality?: 'draft' | 'full'; frame?: RawGeometry; cropDisplay?: RawCropDisplay; interactionId?: string; interactionSequence?: number;
   curvePoints?: RawCurvePoint[]; pointColorRangeIndex?: number; scopeData: RawPreviewScopes | null };
@@ -193,10 +193,12 @@ export type RawHistoryData = RawDocument & Pick<RawHistoryResult, 'history' | 'h
   recipeRevision: number; recipeFingerprint: string | null; steps: RawHistoryStep[] };
 const fingerprint = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const MAX_IMAGE_BYTES = RAW_WHOLE_MAX_BYTES;
-const RAW_PREVIEW_MIME = 'application/vnd.genzoroom.raw-preview-v2';
+const RAW_PREVIEW_MIME = 'application/vnd.genzoroom.raw-preview-v3';
 const RAW_HISTOGRAM_BYTES = 4100;
 const RAW_WAVEFORM_BYTES = 65536;
-const RAW_PREVIEW_SCOPE_BYTES = RAW_HISTOGRAM_BYTES + RAW_WAVEFORM_BYTES;
+const RAW_VECTORSCOPE_BYTES = 264196;
+const RAW_VECTORSCOPE_CELLS = 257 * 257;
+const RAW_PREVIEW_SCOPE_BYTES = RAW_HISTOGRAM_BYTES + RAW_WAVEFORM_BYTES + RAW_VECTORSCOPE_BYTES;
 const opaque = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{32}$/.test(value);
 const integer = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 const uuid = (id: unknown): id is string => typeof id === 'string' && /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(id);
@@ -940,7 +942,11 @@ export async function rawPreview(doc: RawDocument, serial: number, signal: Abort
       const waveformView = new DataView(bytes.buffer, bytes.byteOffset + scopesStart + RAW_HISTOGRAM_BYTES, RAW_WAVEFORM_BYTES);
       const waveform = new Uint16Array(RAW_WAVEFORM_BYTES / Uint16Array.BYTES_PER_ELEMENT);
       for (let index = 0; index < waveform.length; index++) waveform[index] = waveformView.getUint16(index * 2, true);
-      scopeData = { histogram, waveform };
+      const vectorscopeView = new DataView(bytes.buffer, bytes.byteOffset + scopesStart + RAW_HISTOGRAM_BYTES + RAW_WAVEFORM_BYTES,
+        RAW_VECTORSCOPE_BYTES);
+      const vectorscope = new Uint32Array(RAW_VECTORSCOPE_CELLS);
+      for (let index = 0; index < vectorscope.length; index++) vectorscope[index] = vectorscopeView.getUint32(index * 4, true);
+      scopeData = { histogram, waveform, vectorscope };
     }
     return { blob: new Blob([pngBytes], { type: 'image/png' }), width, height, epoch, sequence,
       kind, quality, frame, cropDisplay, ...(rangeText === null ? {} : { pointColorRangeIndex: Number(rangeText) }),
