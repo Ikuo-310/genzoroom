@@ -91,7 +91,7 @@ export function navigateAdjustments(event: Pick<KeyboardEvent, 'key' | 'shiftKey
   return true;
 }
 
-function focusAdjustmentTarget(destination: HTMLElement, reveal: boolean, preserveIfTemporarilyDisabled = false) {
+function focusAdjustmentTarget(destination: HTMLElement, reveal: boolean, preserveIfTemporarilyDisabled = false, alignCategory = false) {
   const scope = destination.closest('.workspace-side-panel') ?? destination.ownerDocument;
   commitAdjustmentsInScope(scope);
   keyboardNavigation = true;
@@ -99,8 +99,14 @@ function focusAdjustmentTarget(destination: HTMLElement, reveal: boolean, preser
   if (preserveIfTemporarilyDisabled) {
     preservePendingAdjustmentFocus(destination);
   }
-  destination.focus({ preventScroll: true });
-  if (reveal) revealAdjustment(destination);
+  const developScroll = alignCategory ? destination.closest<HTMLElement>('.develop-scroll-region') : null;
+  const nativeScroll = alignCategory && (!developScroll || getComputedStyle(developScroll).overflowY === 'visible');
+  destination.focus({ preventScroll: !nativeScroll });
+  if (reveal) revealAdjustment(destination, alignCategory);
+}
+
+export function focusAdjustmentCategoryTarget(destination: HTMLElement) {
+  focusAdjustmentTarget(destination, true, false, true);
 }
 
 export function commitAdjustmentsInScope(scope: ParentNode | null) {

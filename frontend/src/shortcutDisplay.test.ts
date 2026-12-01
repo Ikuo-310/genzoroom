@@ -52,6 +52,10 @@ describe('shortcut binding display', () => {
     expect(formatShortcut('filmstripNext', 'mac')).toBe('⌘+⇧+→');
   });
   it('formats logical arrows and physical codes', () => {
+    expect(formatShortcut('developCategoryPrevious', 'other')).toBe('Ctrl+Shift+↑');
+    expect(formatShortcut('developCategoryNext', 'other')).toBe('Ctrl+Shift+↓');
+    expect(formatShortcut('developCategoryPrevious', 'mac')).toBe('⌘+⇧+↑');
+    expect(formatShortcut('developCategoryNext', 'mac')).toBe('⌘+⇧+↓');
     expect(formatShortcut('filmstripPrevious', 'other')).toBe('Ctrl+Shift+←');
     expect(formatShortcut('filmstripNext', 'other')).toBe('Ctrl+Shift+→');
     expect(formatShortcut('redo', 'other')).toBe('Ctrl+Shift+Z / Ctrl+Y');

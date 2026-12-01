@@ -4,7 +4,7 @@ import { useAppSettings } from './appSettings';
 import { useWorkspaceGpu } from './useWorkspaceGpu';
 import { SettingsButton, useSettingsDialog } from './SettingsDialog';
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react';
-import { activeAdjustmentId, commitAdjustmentEdits, commitAdjustmentsInScope, focusAdjustmentCategory, navigateAdjustments, preserveAdjustmentNumberFocus, restoreAdjustmentFocus } from './adjustmentFocus';
+import { activeAdjustmentId, commitAdjustmentEdits, commitAdjustmentsInScope, focusAdjustmentCategory, focusAdjustmentCategoryTarget, keyboardAdjustment, navigateAdjustments, preserveAdjustmentNumberFocus, restoreAdjustmentFocus } from './adjustmentFocus';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { fetchAssetDetail, isRecentAsset } from './api';
@@ -994,6 +994,45 @@ export function AnshitsuPage() {
       || document.querySelector('dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], details.edit-settings-menu[open]')) return;
     if (selectedOperationPanel.restoreFocus()) event.preventDefault();
   }
+  function navigateDevelopCategories(event: KeyboardEvent) {
+    const direction = matchesShortcut(event, 'developCategoryPrevious') ? -1
+      : matchesShortcut(event, 'developCategoryNext') ? 1 : 0;
+    const panel = selectedOperationPanel.element;
+    if (!direction || !panel || event.defaultPrevented || event.isComposing || workspaceKeyboardBlocked
+      || switchingRef.current || exitRef.current || historyMenu || categoryMenu || sliderMenu || rangeMenu
+      || document.querySelector('dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], details.edit-settings-menu[open]')) return;
+    const region = panel.querySelector<HTMLElement>('.develop-scroll-region');
+    if (!region || rawDocument?.crop.active) return;
+    const ready = editable || rawDocument?.status === 'ready' && !rawDocument.locked;
+    if (!ready) return;
+    let origin = event.target instanceof HTMLElement && panel.contains(event.target) ? event.target : null;
+    if (isNativeEditingTarget(event.target)
+      && !(event.target === origin && origin?.matches('.adjustment-number'))) return;
+    if (origin && !origin.closest('.adjustment-category')) {
+      const active = keyboardAdjustment();
+      if (active && panel.contains(active)) origin = active;
+    }
+    const originSection = origin?.closest<HTMLElement>('.adjustment-category');
+    const headers = [...region.querySelectorAll<HTMLButtonElement>('.adjustment-category-title')].filter(title => {
+      const section = title.closest<HTMLElement>('.adjustment-category');
+      if (!section || !region.contains(section) || section.parentElement?.closest('.adjustment-category')) return false;
+      for (let element: HTMLElement | null = title; element && element !== region; element = element.parentElement) {
+        const style = getComputedStyle(element);
+        if (element.hidden || element.matches(':disabled') || element.closest('[hidden], [inert]')
+          || style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return false;
+      }
+      return true;
+    });
+    if (!headers.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const originTitle = origin instanceof HTMLButtonElement && origin.matches('.adjustment-category-title') ? origin
+      : originSection?.querySelector<HTMLButtonElement>(':scope > .adjustment-category-header .adjustment-category-title');
+    const index = originTitle ? headers.indexOf(originTitle) : -1;
+    const targetIndex = index < 0 ? direction > 0 ? 0 : headers.length - 1 : index + direction;
+    if (targetIndex < 0 || targetIndex >= headers.length) return;
+    focusAdjustmentCategoryTarget(headers[targetIndex]);
+  }
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       // Range hover can release stale focus to body; keep the same entry behavior.
@@ -1007,7 +1046,7 @@ export function AnshitsuPage() {
       && selectedOperationPanelRef.current?.contains(event.target)) {
       lastFocusedAdjustment.current = sliderAdjustmentId(event.target.dataset.adjustmentId);
     }
-  }} onKeyDown={event => enterSelectedOperationPanel(event.nativeEvent)}>
+  }} onKeyDownCapture={event => navigateDevelopCategories(event.nativeEvent)} onKeyDown={event => enterSelectedOperationPanel(event.nativeEvent)}>
     <header className="workspace-header">
       <div className="workspace-brand">
         <HomeTitle className="workspace-title-link" disabled={exitSaving || exitFailure !== null}

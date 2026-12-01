@@ -4,12 +4,20 @@ export function revealOffset(top: number, bottom: number, visibleTop: number, vi
   return 0;
 }
 
-export function revealAdjustment(target: HTMLElement) {
+export function revealAdjustment(target: HTMLElement, alignTop = false) {
   const scroll = target.closest<HTMLElement>('.develop-scroll-region');
   if (!scroll || scroll.clientHeight === 0 || getComputedStyle(scroll).overflowY === 'visible') return;
   const bounds = scroll.getBoundingClientRect();
   const item = target.getBoundingClientRect();
   const top = bounds.top + scroll.clientTop;
+  if (alignTop) {
+    const header = target.closest<HTMLElement>('.adjustment-category-header');
+    if (!header) return;
+    const maxScrollTop = Math.max(0, scroll.scrollHeight - scroll.clientHeight);
+    const candidate = scroll.scrollTop + header.getBoundingClientRect().top - top;
+    scroll.scrollTop = Math.max(0, Math.min(maxScrollTop, candidate));
+    return;
+  }
   const offset = revealOffset(item.top, item.bottom, top, top + scroll.clientHeight);
   if (offset) scroll.scrollTop += offset;
 }

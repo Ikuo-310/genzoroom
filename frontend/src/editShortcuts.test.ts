@@ -73,6 +73,18 @@ describe('command shortcut bindings', () => {
     expect(undoShortcut(event('z', { ctrlKey: true, isComposing: true }), 'other')).toBeNull();
   });
 
+  it.each(['other', 'mac'] as const)('matches develop category navigation only with Primary+Shift on %s', platform => {
+    const primary = platform === 'mac' ? { metaKey: true } : { ctrlKey: true };
+    const opposite = platform === 'mac' ? { ctrlKey: true } : { metaKey: true };
+    expect(matchesShortcut(event('ArrowUp', { ...primary, shiftKey: true }), 'developCategoryPrevious', platform)).toBe(true);
+    expect(matchesShortcut(event('ArrowDown', { ...primary, shiftKey: true }), 'developCategoryNext', platform)).toBe(true);
+    for (const options of [{ shiftKey: true }, { ...opposite, shiftKey: true }, { ...primary, shiftKey: true, altKey: true }]) {
+      expect(matchesShortcut(event('ArrowUp', options), 'developCategoryPrevious', platform)).toBe(false);
+      expect(matchesShortcut(event('ArrowDown', options), 'developCategoryNext', platform)).toBe(false);
+    }
+    expect(matchesShortcut(event('ArrowUp', { ...primary, shiftKey: true }, true), 'developCategoryPrevious', platform)).toBe(false);
+  });
+
   it.each(['other', 'mac'] as const)('uses the OS Primary for Copy/Paste and Filmstrip on %s', (platform: ShortcutPlatform) => {
     const primary = platform === 'mac' ? { metaKey: true } : { ctrlKey: true };
     const opposite = platform === 'mac' ? { ctrlKey: true } : { metaKey: true };
@@ -139,7 +151,7 @@ describe('command shortcut bindings', () => {
     const value = event(']', { repeat: true, isComposing: true });
     Object.defineProperty(value, 'defaultPrevented', { value: true });
     expect(matchesShortcut(value, 'viewerOriginal', 'other')).toBe(true);
-    expect(Object.keys(shortcutBindings)).toHaveLength(47);
+    expect(Object.keys(shortcutBindings)).toHaveLength(49);
   });
 
   it('matches Gallery return only for unmodified G', () => {
@@ -173,7 +185,7 @@ describe('command shortcut bindings', () => {
       expect(matchesShortcut(event('D'), 'homeOpenSelected', platform)).toBe(true);
       expect(matchesShortcut(event('d'), 'homeOpenSelected', platform)).toBe(true);
     }
-    expect(Object.keys(shortcutBindings)).toHaveLength(47);
+    expect(Object.keys(shortcutBindings)).toHaveLength(49);
   });
   it('matches Export Queue only for unmodified Q regardless of case', () => {
     for (const platform of ['other', 'mac'] as const) {
@@ -182,7 +194,7 @@ describe('command shortcut bindings', () => {
         { shiftKey: true }, { ctrlKey: true }, { metaKey: true }, { altKey: true },
       ]) expect(matchesShortcut(event('Q', options), 'exportQueueToggle', platform)).toBe(false);
     }
-    expect(Object.keys(shortcutBindings)).toHaveLength(47);
+    expect(Object.keys(shortcutBindings)).toHaveLength(49);
   });
 
   it('binds thumbnail sizing to unmodified physical numpad add/subtract keys', () => {

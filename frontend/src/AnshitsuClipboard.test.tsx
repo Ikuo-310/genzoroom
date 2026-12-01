@@ -1324,6 +1324,26 @@ describe('3WAY range actions', () => {
     act(() => reset.focus()); key(reset, 'ArrowDown', { shiftKey: true, ctrlKey: false }); expect(document.activeElement).toBe(range);
   });
 
+  it('moves between develop category headers and returns to existing item navigation', async () => {
+    await mount();
+    const color = categoryTitle('color');
+    const basic = categoryTitle('basic');
+    const grading = categoryTitle('colorGrading');
+    act(() => color.click());
+    expect(color.getAttribute('aria-expanded')).toBe('false');
+    const before = structuredClone(rendered.recipe);
+    act(() => color.focus());
+    key(color, 'ArrowDown', { ctrlKey: true, shiftKey: true });
+    expect(document.activeElement).toBe(basic);
+    key(basic, 'ArrowDown', { ctrlKey: true, shiftKey: true });
+    expect(document.activeElement).toBe(grading);
+    expect(color.getAttribute('aria-expanded')).toBe('false');
+    key(grading, 'ArrowDown', { ctrlKey: false, shiftKey: true });
+    expect(document.activeElement).toBe(host.querySelector('.grading-range-title'));
+    expect(rendered.recipe).toEqual(before);
+    expect(host.querySelectorAll('.edit-history li:not(.initial-state)')).toHaveLength(0);
+  });
+
   it('keeps range, category, slider, History and Viewer menus exclusive and clamps/repositions range menus', async () => {
     await mount();
     const original = HTMLElement.prototype.getBoundingClientRect;
@@ -1424,7 +1444,7 @@ describe('focus entry into the selected operation panel', () => {
     for (const title of host.querySelectorAll<HTMLButtonElement>('.adjustment-category-title')) act(() => title.click());
     expect(enter(viewport).defaultPrevented).toBe(false); expect(document.activeElement).toBe(viewport);
   });
-  it.each([{ ctrlKey: true }, { altKey: true }, { metaKey: true }, { isComposing: true }, { shiftKey: false }])('ignores excluded keys %j', async modifiers => {
+  it.each([{ ctrlKey: true, shiftKey: false }, { altKey: true }, { metaKey: true }, { isComposing: true }, { shiftKey: false }])('ignores excluded keys %j', async modifiers => {
     await mount(); const viewport = activatePreview(); enter(viewport, 'ArrowDown', modifiers); expect(document.activeElement).toBe(viewport);
   });
   it('leaves native editing and already handled events alone', async () => {

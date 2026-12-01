@@ -74,6 +74,8 @@ export const shortcutBindings = {
   thumbnailSizeIncrease: [{ code: 'NumpadAdd', ...commandModifiers, shift: false, alt: false }],
   filmstripPrevious: [{ key: 'ArrowLeft', ...primaryModifiers, shift: true, alt: false, excludeAltGraph: true }],
   filmstripNext: [{ key: 'ArrowRight', ...primaryModifiers, shift: true, alt: false, excludeAltGraph: true }],
+  developCategoryPrevious: [{ key: 'ArrowUp', ...primaryModifiers, shift: true, alt: false, excludeAltGraph: true }],
+  developCategoryNext: [{ key: 'ArrowDown', ...primaryModifiers, shift: true, alt: false, excludeAltGraph: true }],
 } as const satisfies Record<string, readonly ShortcutBinding[]>;
 
 export type ShortcutId = keyof typeof shortcutBindings;
