@@ -515,6 +515,8 @@ function RawColorMixer({ raw, color, onColorChange, open, onOpenChange, locked, 
           tabIndex={color === name ? 0 : -1}
           onClick={() => { if (panel.current) commitAdjustmentEdits(panel.current); onColorChange(name); }}
           onFocus={focusAdjustmentCategory} onKeyDown={event => {
+            if (navigateAdjustments(event.nativeEvent, event.currentTarget)) return;
+            if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
             const delta = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1
               : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
             if (!delta) { navigateAdjustments(event.nativeEvent, event.currentTarget); return; }

@@ -1002,6 +1002,11 @@ export function AnshitsuPage() {
     if (!direction || !panel || event.defaultPrevented || event.isComposing || workspaceKeyboardBlocked
       || switchingRef.current || exitRef.current || historyMenu || categoryMenu || sliderMenu || rangeMenu
       || document.querySelector('dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], details.edit-settings-menu[open]')) return;
+    const target = event.target;
+    const insidePanel = target instanceof Node && panel.contains(target);
+    const viewer = target instanceof Element && !!target.closest('.viewer-panel, .viewer-viewport');
+    const documentEntry = target === document.body || target === document.documentElement;
+    if (!insidePanel && !viewer && !documentEntry) return;
     const region = panel.querySelector<HTMLElement>('.develop-scroll-region');
     if (!region || rawDocument?.crop.active) return;
     const ready = editable || rawDocument?.status === 'ready' && !rawDocument.locked;
@@ -1013,7 +1018,10 @@ export function AnshitsuPage() {
       const active = keyboardAdjustment();
       if (active && panel.contains(active)) origin = active;
     }
-    const originSection = origin?.closest<HTMLElement>('.adjustment-category');
+    let originSection = origin?.closest<HTMLElement>('.adjustment-category');
+    while (originSection?.parentElement?.closest('.adjustment-category')) {
+      originSection = originSection.parentElement.closest<HTMLElement>('.adjustment-category');
+    }
     const headers = [...region.querySelectorAll<HTMLButtonElement>('.adjustment-category-title')].filter(title => {
       const section = title.closest<HTMLElement>('.adjustment-category');
       if (!section || !region.contains(section) || section.parentElement?.closest('.adjustment-category')) return false;
@@ -1037,7 +1045,10 @@ export function AnshitsuPage() {
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
       // Range hover can release stale focus to body; keep the same entry behavior.
-      if (event.target === document.body || event.target === document.documentElement) enterSelectedOperationPanel(event);
+      if (event.target === document.body || event.target === document.documentElement) {
+        navigateDevelopCategories(event);
+        if (!event.defaultPrevented) enterSelectedOperationPanel(event);
+      }
     };
     window.addEventListener('keydown', keydown);
     return () => window.removeEventListener('keydown', keydown);

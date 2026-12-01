@@ -22,6 +22,8 @@ export function revealAdjustment(target: HTMLElement, alignTop = false) {
   if (offset) scroll.scrollTop += offset;
 }
 export function adjustmentRowPosition(current: HTMLElement): HTMLElement | null {
+  if (current.matches('.raw-color-mixer-swatch'))
+    return current.closest('.raw-adjustment-category')?.querySelector('.adjustment-category-title') ?? null;
   const row = current.closest('.adjustment-control');
   if (row) return row.querySelector('.adjustment-range');
   if (current.matches('.raw-curve-graph') || current.closest('.raw-curve-channels'))
