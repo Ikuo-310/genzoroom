@@ -1,5 +1,15 @@
 # GenzoRoom 開発ノート
 
+## 現像キーボードナビゲーション統合完了（2026-12-01）
+
+P1（`ed7630a0a3daf60c21ad60b2718497e96e76dfce`）でPrimary+Shift+↑／↓によるカテゴリヘッダー間移動を追加した。P2（`7955551f6f79ae019c04c0ada9ff528571896515`）では、Windows Desktopでの操作性評価に基づき、項目間・項目内移動の修飾キーをShiftからPrimaryに変更した。
+
+統合完了監査では、文書ルートからの受付（F1）、Scopeなど現像外コントロールとの競合（F2）、入れ子カテゴリの移動起点と候補（F3）、カラーミキサーのスウォッチとの競合（F4）を指摘した。`2571fea34dd0efd4f96c465a8fcd31a724312412`で修正とスクロールテストを追加し、`7269e8ce12e293d4c0331aade93fa9d092199c3a`でレンズ補正の入れ子ヘッダーが候補に残る問題を修正した。併せてF1〜F4と、未確定編集からのカテゴリ移動で既存の編集確定が一度だけ行われることの回帰テストを補完した。
+
+P2完了時は関連Frontendテスト5ファイル341件、残件修正完了時は関連統合テスト2ファイル293件がそれぞれ成功した。両工程でTypeScriptチェック、Frontend production build、`git diff --check`が成功した。最終再監査はこれらの結果を再利用し、PASS、残存Findingなしと判定した。
+
+Windows Desktopの動作はユーザー確認済み。Docker版、macOS、狭幅レイアウトの実機確認は未実施。狭幅時に独立した現像スクロール領域へ手動で位置を設定しない分岐はDOM単体テストで確認した。
+
 ## Scope操作メニュー・ショートカット統合完了（2026-11-30）
 
 実装Commit `b7fdd56c51070171a1a05925950bb30747a4e9b7`。Windows Desktopの表示メニューに日英のScopeサブメニューを追加し、NumPad 4／5／6／7でWaveform／RGB Parade／Vectorscope／Histogramを直接選択できるようにした。既存のNumPad 0〜3／Decimal操作もNativeメニューから実行でき、共通shortcut registryに基づく表記、選択チェック、有効状態、倍率状態をFrontendから同期する。状態所有者はScope選択が`AnshitsuPage`、RGB／Y Only／3系統の倍率が`ScopePanel`のままで、Scope操作による追加Preview要求はない。

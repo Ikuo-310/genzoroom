@@ -52,7 +52,8 @@ GenzoRoom does not directly modify or delete the original image files.
 Send photos selected in the Gallery to Develop to adjust exposure and color.  
 The Docker edition develops JPEG images with its existing WebGPU / CPU pipeline and does not support RAW development. The Windows Desktop build is in development and validation and uses LightCraft Native for RAW and Native-accepted JPEG and other images. Windows adds Native Preview, Recipe and History, rendered thumbnails, and JPEG Export, including RAW Crop / Straighten, Lens Corrections, Point Curve, White Balance sampling, an eight-color HSL Color Mixer, and Color Grading inside the Color category. Windows editing data is stored separately from the Docker database; Windows is not yet offered as a stable general-purpose installer.
 
-Develop is designed around keyboard shortcuts to minimize mouse interaction.  
+In Develop, use Ctrl (Command on macOS) with the arrow keys to navigate adjustment items, and add Shift to Up or Down to jump between category headers. See the [Keyboard Shortcuts guide](docs/guides/keyboard-shortcuts.md) for the full list.
+
 When working with multiple photos, you can switch between them using the filmstrip.
 
 #### Main Features

@@ -41,10 +41,13 @@ This page lists the keyboard shortcuts available in GenzoRoom. Some shortcuts de
 
 ## Develop
 
+Moving between items or category headers commits any in-progress edit as usual.
+
 | Key | Action | Notes |
 | --- | --- | --- |
-| `Shift+↑` / `Shift+↓` | Move the slider selection up / down | Changes the selected slider, not its value |
-| `Shift+←` / `Shift+→` | Move the selection left / right within the sliders | Selection movement only |
+| `Ctrl+↑/↓` / `⌘+↑/↓` | Move between Develop items | |
+| `Ctrl+←/→` / `⌘+←/→` | Move between controls within the current item | |
+| `Ctrl+Shift+↑/↓` / `⌘+⇧+↑/↓` | Move between Develop category headers | Keeps categories expanded or collapsed as they were. In the scrollable Develop pane, aligns the destination to the top when space permits. |
 | `↑` / `↓` | Adjust the selected slider by 10 steps | Selected slider only |
 | `←` / `→` | Adjust the selected slider by 1 step | Selected slider only |
 | `Ctrl+Z` / `⌘+Z` | Undo | |

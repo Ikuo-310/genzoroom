@@ -8,6 +8,7 @@ Internal changes are omitted unless they affect users.
 
 ### Added
 
+- In Develop, use Ctrl+Shift+Up/Down (Command+Shift on macOS) to jump between category headers.
 - Windows Desktop adds a Scope submenu to View for selecting Histogram, Waveform, RGB Parade and Vectorscope, changing RGB / Y Only display and toggling the current scope's magnification. Numpad 4 / 5 / 6 / 7 directly select Waveform / RGB Parade / Vectorscope / Histogram.
 
 
@@ -18,11 +19,13 @@ Internal changes are omitted unless they affect users.
 
 ### Fixed
 
+- Develop keyboard navigation moves correctly from Lens Corrections, works from the workspace background, and preserves local Scope resize and Color Mixer controls.
 - Windows Desktop keeps Histogram display aligned during Curve, Color Mixer and Point Color edits, and preserves Region Preview behavior.
 - Windows Desktop allows users to discard unconfirmed edits and leave the darkroom when an edit operation cannot be confirmed.
 
 ### Changed
 
+- Develop item navigation now uses Ctrl with the arrow keys (Command on macOS), replacing Shift.
 - In Histogram and Waveform, RGB channel controls are disabled while Y Only is active. Use Y Only to return to the previously selected RGB channels.
 
 
