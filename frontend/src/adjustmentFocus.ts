@@ -1,6 +1,6 @@
 import { ADJUSTMENT_IDS, type AdjustmentId } from './editing';
 import type { SliderAdjustmentId } from './adjustmentSliderIds';
-import { isNativeEditingTarget } from './editShortcuts';
+import { isNativeEditingTarget, matchesShortcut } from './editShortcuts';
 import { adjustmentRowPosition, horizontalAdjustmentTarget, revealAdjustment } from './adjustmentNavigation';
 
 // Only mounted AdjustmentSliders participate; native ranges elsewhere stay independent.
@@ -62,12 +62,16 @@ export function preserveAdjustmentNumberFocus(event: { button: number; currentTa
   }
 }
 
-export function navigateAdjustments(event: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'ctrlKey' | 'metaKey' | 'altKey' | 'isComposing' | 'defaultPrevented' | 'target' | 'preventDefault'>, current: HTMLElement) {
-  if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey
-    || (isNativeEditingTarget(event.target) && !(event.target === current && current.matches('.adjustment-number')))
-    || !event.shiftKey || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return false;
+export function navigateAdjustments(event: Pick<KeyboardEvent, 'key' | 'shiftKey' | 'ctrlKey' | 'metaKey' | 'altKey' | 'isComposing' | 'defaultPrevented' | 'target' | 'preventDefault' | 'getModifierState'>, current: HTMLElement) {
+  if (event.defaultPrevented || event.isComposing
+    || (isNativeEditingTarget(event.target) && !(event.target === current && current.matches('.adjustment-number')))) return false;
+  const up = matchesShortcut(event, 'adjustmentPrevious');
+  const down = matchesShortcut(event, 'adjustmentNext');
+  const left = matchesShortcut(event, 'adjustmentLeft');
+  const right = matchesShortcut(event, 'adjustmentRight');
+  if (!up && !down && !left && !right) return false;
   event.preventDefault();
-  const horizontal = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
+  const horizontal = left || right;
   const scope = current.closest('.workspace-side-panel') ?? current.ownerDocument;
   const position = adjustmentRowPosition(current);
   const ordered = Array.from(scope.querySelectorAll<HTMLElement>('.adjustment-category-title, .grading-range-title, .raw-adjustment-subsection-title, .raw-vignette-mode input:checked, .raw-grading-band input:checked, .adjustment-range'))
@@ -75,12 +79,12 @@ export function navigateAdjustments(event: Pick<KeyboardEvent, 'key' | 'shiftKey
       && (!(item instanceof HTMLInputElement) || item.type !== 'range' || isAvailable(item)));
   const index = position ? ordered.indexOf(position) : -1;
   // A category-disabled row still has an operable individual power button.
-  const direction = event.key === 'ArrowDown' ? 1 : -1;
+  const direction = down || right ? 1 : -1;
   const adjacent = index >= 0 ? ordered[index + direction] : position
     ? (direction > 0 ? ordered : [...ordered].reverse()).find((item) =>
       !!(position.compareDocumentPosition(item) & (direction > 0 ? Node.DOCUMENT_POSITION_FOLLOWING : Node.DOCUMENT_POSITION_PRECEDING)))
     : undefined;
-  const destination = horizontal ? horizontalAdjustmentTarget(current, event.key === 'ArrowRight' ? 1 : -1)
+  const destination = horizontal ? horizontalAdjustmentTarget(current, right ? 1 : -1)
     : adjacent;
   if (destination) {
     const preserveRawAction = !!current.closest('.raw-adjustment-controls')

@@ -76,6 +76,10 @@ export const shortcutBindings = {
   filmstripNext: [{ key: 'ArrowRight', ...primaryModifiers, shift: true, alt: false, excludeAltGraph: true }],
   developCategoryPrevious: [{ key: 'ArrowUp', ...primaryModifiers, shift: true, alt: false, excludeAltGraph: true }],
   developCategoryNext: [{ key: 'ArrowDown', ...primaryModifiers, shift: true, alt: false, excludeAltGraph: true }],
+  adjustmentPrevious: [{ key: 'ArrowUp', ...primaryModifiers, shift: false, alt: false, excludeAltGraph: true }],
+  adjustmentNext: [{ key: 'ArrowDown', ...primaryModifiers, shift: false, alt: false, excludeAltGraph: true }],
+  adjustmentLeft: [{ key: 'ArrowLeft', ...primaryModifiers, shift: false, alt: false, excludeAltGraph: true }],
+  adjustmentRight: [{ key: 'ArrowRight', ...primaryModifiers, shift: false, alt: false, excludeAltGraph: true }],
 } as const satisfies Record<string, readonly ShortcutBinding[]>;
 
 export type ShortcutId = keyof typeof shortcutBindings;

@@ -77,7 +77,9 @@ function openViewerContextMenu() {
   return event;
 }
 function key(target: EventTarget, key: string, options: KeyboardEventInit = {}, altGraph = false) {
-  const event = new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true, cancelable: true, ...options });
+  const itemArrow = /^Arrow(?:Up|Down|Left|Right)$/.test(key) && options.ctrlKey === false && options.shiftKey === true;
+  const event = new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true, cancelable: true, ...options,
+    ...(itemArrow ? { ctrlKey: true, shiftKey: false } : {}) });
   if (altGraph) Object.defineProperty(event, 'getModifierState', { value: (modifier: string) => modifier === 'AltGraph' });
   act(() => target.dispatchEvent(event));
   return event;
@@ -1333,6 +1335,10 @@ describe('3WAY range actions', () => {
     expect(color.getAttribute('aria-expanded')).toBe('false');
     const before = structuredClone(rendered.recipe);
     act(() => color.focus());
+    const legacyShift = new KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true, bubbles: true, cancelable: true });
+    act(() => color.dispatchEvent(legacyShift));
+    expect(legacyShift.defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(color);
     key(color, 'ArrowDown', { ctrlKey: true, shiftKey: true });
     expect(document.activeElement).toBe(basic);
     key(basic, 'ArrowDown', { ctrlKey: true, shiftKey: true });
@@ -1444,7 +1450,7 @@ describe('focus entry into the selected operation panel', () => {
     for (const title of host.querySelectorAll<HTMLButtonElement>('.adjustment-category-title')) act(() => title.click());
     expect(enter(viewport).defaultPrevented).toBe(false); expect(document.activeElement).toBe(viewport);
   });
-  it.each([{ ctrlKey: true, shiftKey: false }, { altKey: true }, { metaKey: true }, { isComposing: true }, { shiftKey: false }])('ignores excluded keys %j', async modifiers => {
+  it.each([{ metaKey: true }, { altKey: true }, { isComposing: true }, { shiftKey: false }])('ignores excluded keys %j', async modifiers => {
     await mount(); const viewport = activatePreview(); enter(viewport, 'ArrowDown', modifiers); expect(document.activeElement).toBe(viewport);
   });
   it('leaves native editing and already handled events alone', async () => {

@@ -984,11 +984,12 @@ export function AnshitsuPage() {
   };
   function enterSelectedOperationPanel(event: KeyboardEvent) {
     const panel = selectedOperationPanel.element;
+    const adjustmentNavigation = matchesShortcut(event, 'adjustmentPrevious') || matchesShortcut(event, 'adjustmentNext');
     // RAW has no JPEG History session, but its ready temporary controls still need the shared focus entry.
     const rawPanelReady = rawDocument?.status === 'ready' && !workspaceKeyboardBlocked
       && selection === null && historyConfirmation === null && !failedSwitch;
-    if (!panel || (event.target instanceof Node && panel.contains(event.target)) || !event.shiftKey || !['ArrowUp', 'ArrowDown'].includes(event.key)
-      || event.defaultPrevented || event.isComposing || event.ctrlKey || event.altKey || event.metaKey
+    if (!panel || (event.target instanceof Node && panel.contains(event.target)) || !adjustmentNavigation
+      || event.defaultPrevented || event.isComposing
       || isNativeEditingTarget(event.target) || (!historyEnabled && !rawPanelReady) || switchingRef.current || exitRef.current
       || historyMenu || categoryMenu || sliderMenu || rangeMenu
       || document.querySelector('dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], details.edit-settings-menu[open]')) return;

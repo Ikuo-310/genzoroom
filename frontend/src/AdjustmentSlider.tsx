@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type CSSProperties, type ChangeEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type { AdjustmentId } from './editing';
 import { isJpegAdjustmentId, type SliderAdjustmentId } from './adjustmentSliderIds';
-import { isNativeEditingTarget, matchesShortcutKey, sliderSteps } from './editShortcuts';
+import { isNativeEditingTarget, matchesShortcut, matchesShortcutKey, sliderSteps } from './editShortcuts';
 import {
   activateFromMouse, blurAdjustmentRange, enterAdjustmentRange, focusAdjustmentCategory,
   focusAdjustmentRange, isRegisteredAdjustment, keyboardAdjustment, leaveAdjustmentRange, clearAdjustmentFocusTarget,
@@ -174,15 +174,17 @@ export function AdjustmentSlider(props: Props) {
     const keydown = (event: KeyboardEvent) => {
       const currentElement = range.current;
       if (!currentElement || keyboardAdjustment() !== currentElement) return;
-      if (event.defaultPrevented || event.isComposing || event.ctrlKey || event.metaKey || event.altKey || isNativeEditingTarget(event.target)) return;
+      if (event.defaultPrevented || event.isComposing || isNativeEditingTarget(event.target)) return;
       // NumLock-off keypad keys carry arrow names, but their physical codes belong to ScopePanel.
       if (scopeShortcutKeys.some(id => matchesShortcutKey(event, id))) return;
       if (event.target instanceof HTMLInputElement && event.target.type === 'range' && !isRegisteredAdjustment(event.target)) return;
-      // Outside-panel Shift navigation belongs to the selected operation panel.
+      // Vertical navigation from outside the panel enters through its owner.
       const panel = currentElement.closest('.develop-panel');
-      if (panel && event.shiftKey && ['ArrowUp', 'ArrowDown'].includes(event.key)
+      if (panel && (['adjustmentPrevious', 'adjustmentNext'] as const)
+        .some(id => matchesShortcut(event, id))
         && event.target instanceof Node && !panel.contains(event.target)) return;
       if (navigateAdjustments(event, currentElement)) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
       const steps = sliderSteps(event.key);
       if (steps === undefined) return;
       event.preventDefault();

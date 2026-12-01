@@ -964,10 +964,10 @@ it('enters RAW slider focus from the Viewer and follows the displayed row order'
   const viewer = host.querySelector<HTMLElement>('.viewer-panel')!;
   const sliders = [...host.querySelectorAll<HTMLInputElement>('.adjustment-range')];
   expect(document.activeElement).not.toBe(sliders[0]);
-  act(() => viewer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true, bubbles: true, cancelable: true })));
+  act(() => viewer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', ctrlKey: true, bubbles: true, cancelable: true })));
   expect(document.activeElement).toBe(sliders[0]);
   const moveDown = (target: HTMLElement) => act(() => target.dispatchEvent(new KeyboardEvent('keydown', {
-    key: 'ArrowDown', shiftKey: true, bubbles: true, cancelable: true,
+    key: 'ArrowDown', ctrlKey: true, bubbles: true, cancelable: true,
   })));
   for (let index = 1; index < 6; index++) { moveDown(sliders[index - 1]); expect(document.activeElement).toBe(sliders[index]); }
   const colorTitle = host.querySelector<HTMLElement>('.raw-adjustment-category:nth-of-type(2) .adjustment-category-title')!;
@@ -1791,7 +1791,7 @@ it('skips unavailable WB sliders when acquiring initial RAW focus', async () => 
   await mount();
   const viewer = host.querySelector<HTMLElement>('.viewer-panel')!;
   const sliders = [...host.querySelectorAll<HTMLInputElement>('.adjustment-range')];
-  act(() => viewer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true, bubbles: true, cancelable: true })));
+  act(() => viewer.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', ctrlKey: true, bubbles: true, cancelable: true })));
   expect(sliders[6].disabled).toBe(true); expect(sliders[7].disabled).toBe(true);
   expect(document.activeElement).toBe(sliders[0]);
 });
@@ -2400,7 +2400,9 @@ function historyBackend(count = 2) {
   return model;
 }
 function historyKey(key = 'z', init: KeyboardEventInit = {}, target: EventTarget = window) {
-  const event = new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true, cancelable: true, ...init });
+  const itemArrow = /^Arrow(?:Up|Down|Left|Right)$/.test(key) && init.ctrlKey === false && init.shiftKey === true;
+  const event = new KeyboardEvent('keydown', { key, ctrlKey: true, bubbles: true, cancelable: true, ...init,
+    ...(itemArrow ? { ctrlKey: true, shiftKey: false } : {}) });
   act(() => target.dispatchEvent(event)); return event;
 }
 const history = () => host.querySelector<HTMLOListElement>('.edit-history')!;

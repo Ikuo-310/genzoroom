@@ -56,6 +56,14 @@ describe('shortcut binding display', () => {
     expect(formatShortcut('developCategoryNext', 'other')).toBe('Ctrl+Shift+↓');
     expect(formatShortcut('developCategoryPrevious', 'mac')).toBe('⌘+⇧+↑');
     expect(formatShortcut('developCategoryNext', 'mac')).toBe('⌘+⇧+↓');
+    expect(formatShortcut('adjustmentPrevious', 'other')).toBe('Ctrl+↑');
+    expect(formatShortcut('adjustmentNext', 'other')).toBe('Ctrl+↓');
+    expect(formatShortcut('adjustmentLeft', 'other')).toBe('Ctrl+←');
+    expect(formatShortcut('adjustmentRight', 'other')).toBe('Ctrl+→');
+    expect(formatShortcut('adjustmentPrevious', 'mac')).toBe('⌘+↑');
+    expect(formatShortcut('adjustmentNext', 'mac')).toBe('⌘+↓');
+    expect(formatShortcut('adjustmentLeft', 'mac')).toBe('⌘+←');
+    expect(formatShortcut('adjustmentRight', 'mac')).toBe('⌘+→');
     expect(formatShortcut('filmstripPrevious', 'other')).toBe('Ctrl+Shift+←');
     expect(formatShortcut('filmstripNext', 'other')).toBe('Ctrl+Shift+→');
     expect(formatShortcut('redo', 'other')).toBe('Ctrl+Shift+Z / Ctrl+Y');
