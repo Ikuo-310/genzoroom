@@ -1018,13 +1018,11 @@ export function AnshitsuPage() {
       const active = keyboardAdjustment();
       if (active && panel.contains(active)) origin = active;
     }
-    let originSection = origin?.closest<HTMLElement>('.adjustment-category');
-    while (originSection?.parentElement?.closest('.adjustment-category')) {
-      originSection = originSection.parentElement.closest<HTMLElement>('.adjustment-category');
-    }
     const headers = [...region.querySelectorAll<HTMLButtonElement>('.adjustment-category-title')].filter(title => {
       const section = title.closest<HTMLElement>('.adjustment-category');
-      if (!section || !region.contains(section) || section.parentElement?.closest('.adjustment-category')) return false;
+      const header = title.closest<HTMLElement>('.adjustment-category-header');
+      if (!section || !region.contains(section) || section.parentElement?.closest('.adjustment-category')
+        || header?.parentElement !== section) return false;
       for (let element: HTMLElement | null = title; element && element !== region; element = element.parentElement) {
         const style = getComputedStyle(element);
         if (element.hidden || element.matches(':disabled') || element.closest('[hidden], [inert]')
@@ -1035,8 +1033,7 @@ export function AnshitsuPage() {
     if (!headers.length) return;
     event.preventDefault();
     event.stopPropagation();
-    const originTitle = origin instanceof HTMLButtonElement && origin.matches('.adjustment-category-title') ? origin
-      : originSection?.querySelector<HTMLButtonElement>(':scope > .adjustment-category-header .adjustment-category-title');
+    const originTitle = origin ? headers.find(title => title.closest('.adjustment-category')?.contains(origin)) : undefined;
     const index = originTitle ? headers.indexOf(originTitle) : -1;
     const targetIndex = index < 0 ? direction > 0 ? 0 : headers.length - 1 : index + direction;
     if (targetIndex < 0 || targetIndex >= headers.length) return;

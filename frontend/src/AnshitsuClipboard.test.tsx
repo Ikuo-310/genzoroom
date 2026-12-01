@@ -1350,6 +1350,23 @@ describe('3WAY range actions', () => {
     expect(host.querySelectorAll('.edit-history li:not(.initial-state)')).toHaveLength(0);
   });
 
+  it('accepts category navigation from the document and leaves Scope resize keys alone', async () => {
+    await mount();
+    const firstCategory = categoryTitle('color');
+    const lastCategory = categoryTitle('colorGrading');
+    key(document.body, 'ArrowDown', { ctrlKey: true, shiftKey: true });
+    expect(document.activeElement).toBe(firstCategory);
+    key(document.documentElement, 'ArrowUp', { ctrlKey: true, shiftKey: true });
+    expect(document.activeElement).toBe(lastCategory);
+    const resize = host.querySelector<HTMLElement>('.scope-resize-handle')!;
+    const before = resize.getAttribute('aria-valuenow');
+    act(() => resize.focus());
+    const event = key(resize, 'ArrowUp', { ctrlKey: true, shiftKey: true });
+    expect(event.defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(resize);
+    expect(Number(resize.getAttribute('aria-valuenow'))).toBe(Number(before) - 2);
+  });
+
   it('keeps range, category, slider, History and Viewer menus exclusive and clamps/repositions range menus', async () => {
     await mount();
     const original = HTMLElement.prototype.getBoundingClientRect;

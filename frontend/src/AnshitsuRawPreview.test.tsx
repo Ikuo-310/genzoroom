@@ -1266,6 +1266,13 @@ it('keeps the Mixer subsection local, exposes eight independent colors, and uses
   expect(commitHistory).toHaveBeenLastCalledWith(expect.objectContaining({ operation: {
     kind: 'controlReset', metadata: { control: 'mixer.blue.hue' } } }));
   expect(rawApi.setRawControls).not.toHaveBeenCalled();
+  const liveSwatches = [...host.querySelectorAll<HTMLButtonElement>('.raw-color-mixer-swatch')];
+  act(() => liveSwatches[0].focus());
+  historyKey('ArrowDown', { ctrlKey: true, shiftKey: false }, liveSwatches[0]);
+  expect(document.activeElement).toBe(host.querySelector('[data-adjustment-id="temperature"]'));
+  act(() => liveSwatches[0].focus());
+  historyKey('ArrowRight', { ctrlKey: false, shiftKey: false }, liveSwatches[0]); await flush();
+  expect(host.querySelector('.raw-color-mixer-swatch[aria-label="Orange"]')?.getAttribute('aria-checked')).toBe('true');
 });
 
 it.each(['ja', 'en'])('shows mutually exclusive Mixer target mode toggles in %s without editing Native state', async language => {
@@ -1900,6 +1907,31 @@ it('navigates RAW category controls in title, toggle, Reset order without activa
   move(toggle, 'ArrowLeft'); expect(document.activeElement).toBe(title);
   expect(toggle.getAttribute('aria-pressed')).toBe(enabled);
   expect(vi.mocked(rawApi.saveRawHistory).mock.calls).toHaveLength(historyCount);
+});
+
+it('uses the owning top-level category when navigating from RAW lens correction controls', async () => {
+  await mount();
+  const lensTitle = () => host.querySelector<HTMLButtonElement>('.raw-optics-panel .adjustment-category-title')!;
+  if (lensTitle().getAttribute('aria-expanded') !== 'true') { act(() => lensTitle().click()); await flush(); }
+  const effects = host.querySelector<HTMLElement>('.raw-adjustment-category.is-effects .adjustment-category-title')!;
+  const calibration = host.querySelector<HTMLElement>('.raw-adjustment-category.is-calibration .adjustment-category-title')!;
+  const move = (target: HTMLElement, key: string) => act(() => historyKey(key, { ctrlKey: true, shiftKey: true }, target));
+  act(() => lensTitle().focus()); move(lensTitle(), 'ArrowUp'); await flush(); expect(document.activeElement).toBe(effects);
+  act(() => lensTitle().focus()); move(lensTitle(), 'ArrowDown'); await flush(); expect(document.activeElement).toBe(calibration);
+  const lensToggle = () => host.querySelector<HTMLInputElement>('.raw-optics-panel .raw-optics-flag input')!;
+  act(() => lensToggle().focus()); move(lensToggle(), 'ArrowUp'); await flush(); expect(document.activeElement).toBe(effects);
+  act(() => lensToggle().focus()); move(lensToggle(), 'ArrowDown'); await flush(); expect(document.activeElement).toBe(calibration);
+});
+
+it('commits a pending RAW number edit once when category navigation leaves its input', async () => {
+  await mount();
+  const input = exposure().closest('.adjustment-control')!.querySelector<HTMLInputElement>('input[type="number"]')!;
+  const color = host.querySelector<HTMLButtonElement>('.raw-adjustment-category.is-color .adjustment-category-title')!;
+  act(() => input.focus()); inputValue(input, '1.25');
+  historyKey('ArrowDown', { ctrlKey: true, shiftKey: true }, input);
+  await flush();
+  expect(document.activeElement).toBe(color);
+  expect(vi.mocked(rawApi.saveRawHistory).mock.calls.map(([request]) => request.action)).toEqual(['initialize', 'commit']);
 });
 
 it('moves through an unchanged RAW number input without starting a save or History commit', async () => {
