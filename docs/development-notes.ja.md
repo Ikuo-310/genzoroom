@@ -1,5 +1,15 @@
 # GenzoRoom 開発ノート
 
+## 開発環境容量整理とLightCraft checkout復旧（2026-12-08）
+
+GenzoRoom開発ディレクトリの容量を、整理前115,698,198,378 bytesから整理後22,239,335,385 bytesへ削減した。累積削減率は約80.78%。ファイル数は335,654から108,633、フォルダ数は83,408から45,772となった。肥大化の主因は完了済みPhaseのLightCraft Cargoビルド成果物と過去のDesktop配布成果物だった。現行LightCraft／Desktopのビルドキャッシュは維持し、不要な旧checkoutは圧縮アーカイブへ保全してから削除した。
+
+削除前の依存確認でGit alternatesは確認したが、現行`.tmp/lightcraft-p3-2-source`の`.git`ポインタが旧`.tmp/lightcraft-f5-apply/.git/worktrees`配下の管理情報を参照するworktree依存を見落とした。この削除により現行ソースのGit管理情報が一時的に破損した。ソース実体とCargo targetは残っており、固定upstream commit `192ff72923c39e6623f2c7ff67ab3a119deb8071`と現行managed patchから独立したGit管理情報を再構築した。
+
+再構築前後の現行ソースと独立checkoutは、Git管理情報とCargo targetを除く1,402ファイルすべてで相対パス・サイズ・SHA-256が一致し、ファイル過不足・改行差・実質差分はなかった。Git HEAD、Git directory/common directory、worktree一覧、alternates、source検証状態を確認し、`git fsck --full --no-reflogs`はエラーなしで成功した。既存source検証は`patched`を返した。Native p3／p1 binaryとreceipt、manifest、managed patchのSHA-256は整理前と一致した。Git fsckは139 dangling commitsを情報として報告した。元worktree固有refsやindexは復元していない。
+
+ユーザーによるWindows実機動作確認では問題なし。ビルドと自動テストは実施していない。容量整理の記録・方針は本ノート、[`AGENTS.md`](../AGENTS.md)、[LightCraft更新ガイド](research/lightcraft/UPDATE_GUIDE.md)に反映した。旧環境アーカイブ`I:\archive\genzoroom\lightcraft-retired-workspaces-20261208.tar.gz`は次回LightCraft正式版移行と総合検証後に削除可否を確認する一時保全データとして扱う。
+
 ## 現像キーボードナビゲーション統合完了（2026-12-01）
 
 P1（`ed7630a0a3daf60c21ad60b2718497e96e76dfce`）でPrimary+Shift+↑／↓によるカテゴリヘッダー間移動を追加した。P2（`7955551f6f79ae019c04c0ada9ff528571896515`）では、Windows Desktopでの操作性評価に基づき、項目間・項目内移動の修飾キーをShiftからPrimaryに変更した。

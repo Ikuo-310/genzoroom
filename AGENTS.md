@@ -129,6 +129,14 @@ Existing checks may be simplified or removed when they no longer serve a concret
 - Clearly distinguish current contracts and procedures from historical implementation records. Preserve historical verification results without presenting them as current requirements.
 - Limit documentation verification to the changed patch responsibilities and affected contracts. Do not require a full patch audit, unrelated tests, or performance benchmarks for every patch change.
 
+### Development-environment cleanup
+
+- Keep research results, design rationale, implementation history, and audit or verification records in version-controlled project documentation. A completed Phase's physical checkout or build environment does not need permanent retention solely for possible future reuse; creating an archive of retired environments is not a routine requirement.
+- After a Phase's implementation, audit, required runtime verification, documentation updates, and commit/push are complete, inventory its dedicated Cargo targets, research or verification checkouts, patch-application environments, obsolete Native binaries, diagnostic outputs, and distribution artifacts as cleanup candidates. Confirm that required research is recorded and no current environment depends on each candidate before proposing removal.
+- Keep the current LightCraft build checkout independent, with its Git objects and common directory inside the retained checkout. Git worktrees are allowed when their owning repository and lifecycle are explicit. Before deleting any checkout, inspect `.git` directories and pointer files, `--git-dir`, `--git-common-dir`, `git worktree list`, alternates, `core.worktree` and other path settings, plus junctions, symbolic links, relevant hard links, scripts, environment variables, and resolver references. Checking alternates alone does not establish independence.
+- Before destructive cleanup, present the exact paths, dependencies checked, effects, and recovery implications and obtain user approval under the data-deletion safeguard above. Archives may be used when useful, but are not required by default. After approved cleanup, verify Git operations and the existing source-state check for retained checkouts, along with hashes or presence of protected runtime artifacts and caches.
+- Treat 20–30 GiB as a reference range for the development directory and 50 GiB as a point to review accumulated build outputs and temporary environments. These are inventory prompts, not hard limits; do not remove a needed environment based on size alone.
+
 - For implementation and bug-fix tasks, commit and push completed changes after the required tests and checks pass, unless explicitly instructed otherwise.
 - For read-only investigations, reviews, and audits, do not commit or push unless explicitly requested.
 - Preserve unrelated and pre-existing uncommitted changes. Never include them in a commit without explicit authorization.

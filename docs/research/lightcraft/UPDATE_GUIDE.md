@@ -1,16 +1,16 @@
 # LightCraft 更新・GenzoRoomパッチ管理
 
-> **現行管理基準（main、2026-11-29）:** LightCraft v0.20.0、固定upstream `192ff72923c39e6623f2c7ff67ab3a119deb8071`。固定値、正式patchのdigest／targets／行数、Native契約番号は [`native/lightcraft/manifest.json`](../../../native/lightcraft/manifest.json) を正本とする。恒久的な責務・統合原則は[統合契約](LIGHTCRAFT_INTEGRATION_CONTRACT.md)、v0.20.0移植時の履歴は[移植計画](LIGHTCRAFT_V020_UPGRADE_PLAN.md)を参照する。
+> **現行管理基準（main、2026-12-08）:** LightCraft v0.20.0、固定upstream `192ff72923c39e6623f2c7ff67ab3a119deb8071`。固定値、正式patchのdigest／targets／行数、Native契約番号は [`native/lightcraft/manifest.json`](../../../native/lightcraft/manifest.json) を正本とする。恒久的な責務・統合原則は[統合契約](LIGHTCRAFT_INTEGRATION_CONTRACT.md)、v0.20.0移植時の履歴は[移植計画](LIGHTCRAFT_V020_UPGRADE_PLAN.md)を参照する。
 
 ## 現行更新手順
 
-LightCraftを更新するときは既存source／checkpointを上書きせず、まだ存在しない専用パスへmanifestの`commit`と`version`に合うclean checkoutを用意する。manifestにある全managed patchを一度ずつ適用し、実source差分がpatchの累積内容だけであることをbuild.pyで確認する。部分適用、重複適用、staged／untracked source、未知の差分、HEAD／version不一致は受け入れない。
+LightCraftを更新するときは既存source／checkpointを上書きせず、まだ存在しない専用パスへmanifestの`commit`と`version`に合うclean checkoutを用意する。現行正式ビルドのsource checkoutは原則として独立したGit repositoryとし、local cloneでは`--no-hardlinks`を使い、alternatesや一時checkout内のGit管理情報に依存させない。manifestにある全managed patchを一度ずつ適用し、実source差分がpatchの累積内容だけであることをbuild.pyで確認する。部分適用、重複適用、staged／untracked source、未知の差分、HEAD／version不一致は受け入れない。
 
 ```powershell
 $source = Join-Path $PWD '.tmp/lightcraft-0.20.0-managed'
 $upstream = 'https://github.com/storytold/lightcraft.git'
 $manifest = Get-Content -Raw native/lightcraft/manifest.json | ConvertFrom-Json
-git clone $upstream $source
+git clone --no-hardlinks $upstream $source
 git -C $source checkout --detach $manifest.commit
 .\.venv\Scripts\python.exe native/lightcraft/build.py --source $source --apply
 .\.venv\Scripts\python.exe native/lightcraft/build.py --source $source --build
@@ -22,6 +22,8 @@ Get-FileHash -Algorithm SHA256 $exe
 `$upstream`はLightCraft公式upstreamのclone URLを指す。`--apply`はmanifest／patch digest・ordered targets・upstream HEAD／versionを検証し、`git apply --check`後に適用する。`--build`はlocked MCP focused tests、release CLI build、生成EXE自身へのschema・応答probeを実行し、成功後に限って隣接`lightcraft-cli.genzoroom.json` receiptを発行する。現行probeはWhole／Crop／BeforeAfter／Draft／WB／Histogram／Waveform／Vectorscope、Region、Point Color、Sharpen、Headless Residentを対象とし、通常Wholeの4 contentと257×257 u32 Vectorscope binary、24 MiB応答行・26 MiB probe stdout上限を検証する。特殊Whole等は既存2 contentのままである。合成入力のprobeと実RAW受入を区別する。`--binary`はmanifest・隣接receipt・実EXE SHA-256と実応答契約を再照合する。正確な対象や条件は現行[`build.py`](../../../native/lightcraft/build.py)を参照し、工程当時のprobe結果は履歴として扱う。
 
 ビルドEXEと隣接receiptは必ず同じbuild世代の組として扱う。Windows開発checkoutでartifactを自動検出させるときは、manifestの`developmentTargetDir`に従う場所へ両方を配置する。現在は`target-p1a-histogram`であり、開発候補の形は`.tmp/lightcraft-<version-suffix>/<developmentTargetDir>/release/lightcraft-cli.exe`と隣接receiptである。resolver候補順は`.tmp/lightcraft-0.20.0-p3/`、`.tmp/lightcraft-0.20.0-p1/`、`.tmp/lightcraft-0.20.0/`、`.tmp/lightcraft-0.20/`。各候補で最初に存在するEXEを選び、そのartifact gateが不合格でも次候補へfallbackしない。`GENZOROOM_LIGHTCRAFT_EXE`環境変数のキーが存在すれば自動検出より優先され、空指定でも自動検出を止める。明示指定EXEも同じreceipt／SHA／manifest契約検証を受ける。resolverはWindows非frozen開発checkoutでのみ`.tmp`を探索し、frozen配布版では探索しない。
+
+現行sourceを既存環境へ固定するときは、独立性も確認する。`git -C $source rev-parse --absolute-git-dir`と`--git-common-dir`が意図した保持領域にあること、`git worktree list --porcelain`で所有元が分かること、`objects/info/alternates`がないこと、`core.worktree`等に削除候補へのパスがないことを確認する。現行sourceを一時worktreeにリンクしたまま、その所有元を削除してはならない。worktreeを使う場合は所有元と保持・削除条件を明示して管理する。
 
 次回更新では上流に同等機能があるかを責務別索引に沿って確認し、必要なGenzoRoom接続契約を満たす場合にのみ個別patchを廃止する。上流API名や構造体名の一致だけで廃止せず、LightCraft内部の現像式、CPU／GPU選択、cache・memory管理をGenzoRoom固有の移植要件にしない。関係するNative focused test、build.py probe、Backend／Frontendの接続境界テストを選び、全suiteや性能benchmarkへ自動拡大しない。
 
@@ -202,6 +204,16 @@ A2導入時点はnative契約までで、A3でGenzoRoom runtime／HTTP／Fronten
 Resident管理、cache-pressure退役、Headlessの重複path照合はGenzoRoom管理patchがLightCraft内部で拡張している機能である。LightCraft更新時は、上流に同等のResident lifecycle／退役契約やpath lookupが入ったかを対象コードとfocused testsで照合し、必要な差分だけを移植する。既存patchを機械的に削除・重複適用せず、Headless API応答、退役済みID、再Import、path alias／missing-path契約を確認してmanifest・receiptへ反映する。FS-03-R1のsymlink参照先変更は既知の受容制約として扱い、具体的な実害がない限り更新範囲を広げない。
 
 性能benchmark、RSS／VRAM長時間測定、Pan trace、scheduler timing matrix、budget policy比較などはこの標準フローに含めない。明確な回帰等の兆候がある場合だけ、原因を絞る追加調査として実施する。
+
+### 旧checkoutと生成物の整理
+
+新しい正式版への移行、必要な総合検証、関連文書の更新が完了したら、旧版checkout、完了済みPhaseのCargo target、パッチ適用確認用環境、旧Native binary、一時診断物、古い配布物を個別に整理候補として確認する。将来再利用する可能性や再構築時間だけを理由に物理環境を保持しない。研究成果、設計根拠、upstream commit、managed patch、監査・検証記録はGit管理下に残す。通常工程での圧縮アーカイブ作成は必須としない。
+
+削除前には現行source／resolver／起動・build scriptからの参照とGit管理情報の依存を調べ、対象と影響を具体的に提示してユーザーの承認を得る。alternatesだけでなく、`.git`ポインタ、Git directory／common directory、worktree管理情報、`core.worktree`等の設定、junction／symlinkと必要なhard linkも確認する。削除後は保持したcheckoutでGit操作とsource検証を行い、現行Cargo target、Native binary／receipt、Desktop build cacheと最新配布物が保全されていることを確認する。
+
+2026-12-08時点のp1 fallback receiptは、patch SHA `4201676eacbd2ffb91ef78da675cad06e36ba38abf3064579f62b666f89864d0`を記録し、現行manifestのmanaged patch SHA `bf4f348a545c83d46e3c80daa747aa8b0212479df558490441a3256946d36b4a`とは一致しない。これは今回の容量整理による回帰ではない。次回LightCraft更新時にfallbackの必要性、resolver候補順、現行manifestとの契約適合性、不要な旧binary参照の廃止可否を確認する。今回の整理工程ではresolver、receipt、manifest、Native binaryを変更していない。
+
+容量整理で作成した一時保全アーカイブは`I:\archive\genzoroom\lightcraft-retired-workspaces-20261208.tar.gz`に保管している。次回LightCraft正式版への移行と総合検証が完了した時点で、削除可否をユーザーと確認する。このアーカイブは恒久保存や通常工程での作成義務を意味しない。
 
 ### RAW Viewer Smokeと任意のBenchmark
 
