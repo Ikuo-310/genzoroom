@@ -8,6 +8,12 @@ GenzoRoom runs as a single container and can be deployed using Docker Compose.
 
 This Docker edition uses the existing JPEG WebGPU / CPU development pipeline. RAW development is not supported, and LightCraft Native is not required to build or run the container. The Windows Desktop build is a separate development and validation target with its own database; this guide does not describe a general Windows installer or shared editing data between platforms.
 
+## Upgrading to v0.5.0
+
+**Before updating:** wait for the Export Queue to become idle and save edits. Back up the persistent storage with the container stopped (see [Updates and Backups](#updates-and-backups)). Replace the previous Compose file with the matching v0.5.0 release file, and set `GENZOROOM_ALLOWED_CIDRS` in `.env` or Portainer's environment variables. This setting is mandatory in v0.5.0; the container will not start with a missing, empty or invalid value.
+
+The SQLite database is migrated to schema v10 when opened by the updated Backend. Keep your existing storage parent and Immich URL/user so the same profile is selected. Downgrading to a build that does not support v10 requires restoring the pre-upgrade backup. No changes to Immich originals are required for the upgrade.
+
 ## Requirements
 
 - Docker Engine and Docker Compose v2
@@ -57,9 +63,7 @@ Lookup or pre-add failure stops the affected Stack write. Post-write Album failu
 
 The Immich v3.3.3 native Album screen may not show a Stack icon for the exported photo even when the Album membership and Stack are correct. GenzoRoom does not change this Immich display behavior.
 
-After upgrading to a version with database schema v6, an older GenzoRoom version cannot open the migrated database. To roll back, restore the complete data-directory backup made before the upgrade; there is no downgrade migration.
-
-GenzoRoom uses Immich's regular Trash mechanism when moving assets to Trash. It does not permanently delete photos.
+GenzoRoom uses Immich's regular Trash mechanism when moving assets to Trash. RAW photos may also be explicitly reserved and confirmed for normal Trash during Stack editing, subject to the same protections as other formats. Current COVERs and added non-members cannot be reserved. GenzoRoom does not permanently delete photos.
 
 ## Environment Variables
 
@@ -144,7 +148,7 @@ Download the following files from the repository:
 - [compose.release.yml](../compose.release.yml)
 - [.env.example](../.env.example)
 
-Copy `.env.example` to `.env` and configure the Immich connection, image tag, persistent storage path, and other settings.
+Copy `.env.example` to `.env` and configure the Immich connection, image tag, persistent storage path and required `GENZOROOM_ALLOWED_CIDRS`. In Portainer, enter the comma-separated CIDR value directly in the environment variable field, without surrounding quotes. Use the Compose file from the selected release.
 
 Create the persistent storage directory and configure its permissions before starting the container.
 
@@ -176,13 +180,13 @@ GenzoRoom stores editing recipes, Export Queue entries, and related persistent d
 
 Before updating, ensure that active export operations have finished and that any editing changes have been saved.
 
-**To back up GenzoRoom, stop the container and copy the entire `data` directory from the host storage location.**
+**To back up GenzoRoom, stop the container and copy the entire host directory specified by `GENZOROOM_PERSIST_ROOT`.** Alternatively, back up the complete `profiles/<profileId>/data/` directory of every profile you need to retain, preserving the profile directory names. For older installations, keep any legacy data directories as well.
 
-SQLite uses WAL mode, so include the associated WAL/SHM files rather than copying only `genzoroom.db`.
+SQLite uses WAL mode, so include any associated WAL/SHM files rather than copying only `genzoroom.db`. Thumbnail caches are regenerable.
 
 Continue using the same persistent storage directory when updating. Recreating the container does not remove the saved editing data as long as the host storage is preserved.
 
-When rolling back to an earlier version, consider database schema compatibility. Restore a backup from before the update if necessary.
+After migration to schema v10, do not start an older build that does not support it against the migrated database. Stop the container and restore the complete pre-upgrade profile data at the original path before rolling back. There is no downgrade migration.
 
 ## Verifying the Deployment
 
@@ -193,6 +197,7 @@ After installation, confirm the following:
 3. Immich photos and thumbnails appear in the Gallery.
 4. A JPEG photo can be opened and edited in Develop.
 5. Saved editing changes are restored when reopening the photo.
+6. An allowed client can reach the interface and `/api/health`; a disallowed client receives HTTP 403 when it reaches nginx. See [Trusted client networks](#trusted-client-networks).
 
 The following endpoints can also be used for connection checks:
 
@@ -202,6 +207,10 @@ http://<host-ip>:3190/api/immich/status
 ```
 
 ## Troubleshooting
+
+### GenzoRoom Does Not Start or Returns HTTP 403
+
+Check `GENZOROOM_ALLOWED_CIDRS` in the matching Compose configuration and container logs. If the value is valid but access is denied, check the actual peer address visible to nginx. Do not allow an entire address family or blindly allow a shared NAT/proxy address. Recreate the container after changing environment variables.
 
 ### Cannot Connect to Immich
 
@@ -219,7 +228,7 @@ For issues with Stack Management or Export, check the corresponding `stack.*`, `
 
 Check the `GENZOROOM_PERSIST_ROOT` path, bind mount configuration, and directory permissions for UID/GID `10001:10001`.
 
-For an existing installation, verify that GenzoRoom is using the intended `data/genzoroom.db` file.
+For an existing installation, verify that GenzoRoom is using the intended `/genzoroom/profiles/<profileId>/data/genzoroom.db` file. A changed Immich URL or user selects a different profile.
 
 ### WebGPU Is Unavailable
 
