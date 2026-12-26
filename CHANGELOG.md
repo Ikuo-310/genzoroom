@@ -25,6 +25,7 @@ Internal changes are omitted unless they affect users.
 
 ### Changed
 
+- Windows Desktop (development/validation) updates its Native development engine from LightCraft v0.20.0 to v0.24.0 while retaining the existing preview, scope, geometry, editing, and export contracts. Recipes from a different Native engine identity are preserved without automatic migration. Docker remains on its separate JPEG engine and editing database.
 - Develop item navigation now uses Ctrl with the arrow keys (Command on macOS), replacing Shift.
 - In Histogram and Waveform, RGB channel controls are disabled while Y Only is active. Use Y Only to return to the previously selected RGB channels.
 
@@ -39,7 +40,7 @@ Internal changes are omitted unless they affect users.
 - Windows Desktop RAW photo changes recover workspace release or discard failures before opening the next photo, and release editing resources after workspace termination is confirmed.
 - Windows Desktop Curve edits can retry the same History save after Pointer Up, and RAW workspace discard avoids a duplicate save.
 - Windows Desktop retrieves the full RAW History list without a response-size cap while retaining up to 200 entries.
-- Windows Desktop RAW Preview Diagnostics follows LightCraft v0.20.0 and reports supported timings without obsolete StageCache, execution/fallback inference, memory accounting or PNG equality checks. RAW Viewer Benchmark now uses the matching `nativeMs` response field.
+- Windows Desktop RAW Preview Diagnostics was updated for the LightCraft v0.20.0 integration and reports supported timings without obsolete StageCache, execution/fallback inference, memory accounting or PNG equality checks. RAW Viewer Benchmark now uses the matching `nativeMs` response field.
 
 ### Added
 
@@ -60,7 +61,7 @@ Internal changes are omitted unless they affect users.
 
 ### Changed
 
-- Windows Desktop (development/validation) now uses LightCraft v0.20.0 as the shared Native engine for RAW and Native-accepted non-RAW originals. Docker remains on its separate JPEG WebGPU/CPU path, and the two editions keep independent editing databases.
+- Earlier in this development cycle, Windows Desktop (development/validation) adopted LightCraft v0.20.0 as the shared Native engine for RAW and Native-accepted non-RAW originals. Docker remains on its separate JPEG WebGPU/CPU path, and the two editions keep independent editing databases.
 - Windows Desktop Recipes use the current Native engine identity. An incompatible older Recipe is retained and is not applied; the darkroom can open from Native import defaults, and the first confirmed edit establishes a current-identity Recipe. No bulk Recipe migration is performed.
 - Windows Desktop Native Detail Reset and complete Recipe/History restoration preserve `nr_outliers=false` for RAW images even when Native JSON omits the false field. Partial updates keep their omitted-field behavior.
 - Windows Desktop rendered thumbnails and JPEG Export restore saved Native settings in independent Native sessions and continue through the existing Export Queue and Immich registration flow. Export creates a JPEG and does not modify the original.
