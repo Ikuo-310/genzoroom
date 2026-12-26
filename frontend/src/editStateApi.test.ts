@@ -113,3 +113,14 @@ describe('edit-state API client', () => {
     expect(fetcher.mock.calls[1][1].body).toBe(fetcher.mock.calls[0][1].body);
   });
 });
+
+it('echoes the loaded edit scope and distinguishes profile changes from revision conflicts', async () => {
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(new Response('{"state":null}', { headers: { 'X-GenzoRoom-Edit-Scope': 'old' } }))
+    .mockResolvedValueOnce(new Response('{"detail":{"code":"profile_changed"}}', { status: 409 }));
+  vi.stubGlobal('fetch', fetcher);
+  const loaded = await getAssetEditState(assetId, new AbortController().signal);
+  await expect(putAssetEditState(assetId, snapshot, 0, crypto.randomUUID(), loaded.editScope))
+    .rejects.toMatchObject({ kind: 'profile_changed', saveOutcome: 'rejected' });
+  expect(fetcher.mock.calls[1][1].headers['X-GenzoRoom-Edit-Scope']).toBe('old');
+});

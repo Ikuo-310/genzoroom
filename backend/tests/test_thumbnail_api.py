@@ -48,7 +48,7 @@ def client():
 
 
 async def put(client, state=None, revision=0, save_id=None):
-    return await client.put(EDIT_PATH, json={"expectedRevision": revision,
+    return await client.put(EDIT_PATH, headers={"X-GenzoRoom-Edit-Scope": main.edit_profile_scope()}, json={"expectedRevision": revision,
                                             "saveId": str(save_id or uuid4()),
                                             **(state if state is not None else snapshot())})
 

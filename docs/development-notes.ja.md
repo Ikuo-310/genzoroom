@@ -1,5 +1,9 @@
 # GenzoRoom 開発ノート
 
+## 総合監査 第4段階（独立レビュー待ち）
+
+- C-3　基準 `313b526c`。JPEG編集のロード元を保存・再試行時に照合する。URL／ユーザー切替時は旧タブの保存を拒否する。DB形式は変更なし。
+
 ## 総合監査 第3段階（B-1・C-2、独立レビュー待ち）
 
 基準 main `85552b6f`。ユーザー承認により、元Stackの非COVERの明示的な通常ゴミ箱予約をRAWにも開放した。形式分類と候補検出は変更していない。Dockerの開発・配布両イメージで非rootの共通起動処理を追加し、必須の `GENZOROOM_ALLOWED_CIDRS` をnginxの接続元制限に反映した。対応イメージへの更新後は環境変数の変更とコンテナ再作成で設定できる。Frontend 244件とBackend関連376件、ビルド、Compose展開、隔離nginxで確認。未実施の配布Smokeと実環境の条件は[監査報告E節](research/GENZOROOM_INTEGRATION_AUDIT.md)と[導入ガイド](deployment.ja.md)を参照。

@@ -669,8 +669,17 @@ async def thumbnail_publication_events(request: Request) -> Response:
     })
 
 
+def edit_profile_scope():
+    # Stable across key rotation and restarts without exposing the storage directory ID.
+    if not storage.PROFILE_ID:
+        raise _edit_error(409, "profile_changed")
+    return hashlib.sha256(f"edit-state:{storage.PROFILE_ID}".encode()).hexdigest()
+
+
 @app.get("/assets/{asset_id}/edit-state")
-def asset_edit_state(asset_id: UUID) -> dict:
+def asset_edit_state(asset_id: UUID, response: Response) -> dict:
+    response.headers["X-GenzoRoom-Edit-Scope"] = edit_profile_scope()
+    response.headers["Cache-Control"] = "no-store"
     try:
         return get_edit_state(asset_id)
     except StoreUnavailable as error:
@@ -696,6 +705,8 @@ async def save_asset_edit_state(asset_id: UUID, request: Request) -> dict:
         "processingVersion", "currentRecipe", "history", "historyCursor", "sourceIdentity",
     }:
         raise _edit_error(422, "invalid_payload")
+    if request.headers.get("X-GenzoRoom-Edit-Scope") != edit_profile_scope():
+        raise _edit_error(409, "profile_changed")
     revision = payload.pop("expectedRevision")
     save_id_value = payload.pop("saveId")
     if type(revision) is not int or revision < 0 or type(save_id_value) is not str:

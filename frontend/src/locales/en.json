@@ -653,6 +653,7 @@
     "stayOnPhoto": "Stay on this photo",
     "moveWithoutSaving": "Move without saving",
     "saveError": {
+      "profile_changed": "The connection profile changed. These edits cannot be saved. Reload the page to continue.",
       "conflict": "This photo was changed elsewhere. Your edits are still here.",
       "saveIdConflict": "This save request could not be retried. Your edits are still here.",
       "too_large": "The edit history is too large to save.",

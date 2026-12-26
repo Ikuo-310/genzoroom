@@ -70,6 +70,9 @@ export function useAssetEdits(assetId: string, enabled: boolean, keyboardBlocked
   const workspaceActionsRef = useRef(workspaceActions);
   workspaceActionsRef.current = workspaceActions;
   const retainedLoads = useRef(new Set<string>());
+  // Undo, autosave and unknown-outcome retries can outlive a photo switch. Never
+  // rebind any of these snapshots to a profile observed by a later GET.
+  const editScope = useRef<string | null>(null);
   const records = useRef<Record<string, AssetEditRecord>>({});
   // Persisted revisions also advance on saves, so Filmstrip needs this edit-only signal.
   const recipeChangeRevision = useRef(0);
@@ -159,6 +162,8 @@ export function useAssetEdits(assetId: string, enabled: boolean, keyboardBlocked
       if (loads.current[id]?.generation !== generation || controller.signal.aborted) return;
       const restored = response.state === null ? { ok: true as const, value: newSession() } : restoreEditSession(response.state);
       if (!restored.ok) throw new EditStateApiError('invalid_state');
+      editScope.current ??= response.editScope ?? '';
+      if (editScope.current !== (response.editScope ?? '')) throw new EditStateApiError('profile_changed');
       const previous = getRecord(id);
       const next: AssetEditRecord = {
         ...freshRecord(id), editedThisSession: previous.editedThisSession, needsCompaction: previous.needsCompaction,
@@ -307,7 +312,7 @@ export function useAssetEdits(assetId: string, enabled: boolean, keyboardBlocked
     const send = async (request: RetrySave): Promise<SaveResult> => {
       setRecord(id, { ...getRecord(id), saveStatus: 'saving', retrySave: request });
       try {
-        const response = await putAssetEditState(id, request.snapshot, request.expectedRevision, request.saveId);
+        const response = await putAssetEditState(id, request.snapshot, request.expectedRevision, request.saveId, editScope.current ?? '');
         const latest = getRecord(id);
         const canSyncSession = request.syncSession && latest.session === request.liveSession
           && fingerprintFor(latest) === request.liveFingerprint;
@@ -578,7 +583,7 @@ export function useAssetEdits(assetId: string, enabled: boolean, keyboardBlocked
     },
     hasOrganizationUndo: !!current.organizationUndo,
     canUndo: !!current.organizationUndo || current.session.cursor > 0 || !!current.session.pending,
-    loadStatus: current.loadStatus, saveStatus: current.saveStatus,
+    loadStatus: current.loadStatus, loadError: current.loadError, saveStatus: current.saveStatus,
     revision: current.revision, dirty, save, discard, retryLoad: () => load(assetId),
     retainForUndo: (id: string) => { retainedLoads.current.add(id); },
     pauseAutosave, resumeAutosave, autosaveError: current.autosaveError ?? null,

@@ -8,7 +8,7 @@ export type EditStateResponse = {
   lastSaveId?: string;
 };
 
-export type EditStateApiErrorKind = 'conflict' | 'too_large' | 'invalid_state' | 'unavailable' | 'network' | 'unexpected';
+export type EditStateApiErrorKind = 'profile_changed' | 'conflict' | 'too_large' | 'invalid_state' | 'unavailable' | 'network' | 'unexpected';
 
 export class EditStateApiError extends Error {
   constructor(public readonly kind: EditStateApiErrorKind, public readonly status?: number, public readonly code?: string,
@@ -66,7 +66,8 @@ async function request(url: string, init: RequestInit): Promise<Response> {
     const body: unknown = await response.json();
     if (isRecord(body) && isRecord(body.detail) && typeof body.detail.code === 'string') code = body.detail.code;
   } catch { /* Preserve the HTTP status even if the error body is unavailable. */ }
-  const kind: EditStateApiErrorKind = response.status === 409 ? 'conflict'
+  const kind: EditStateApiErrorKind = response.status === 409 && code === 'profile_changed' ? 'profile_changed'
+    : response.status === 409 ? 'conflict'
     : response.status === 413 ? 'too_large'
       : response.status === 422 ? 'invalid_state'
         : response.status === 503 ? 'unavailable' : 'unexpected';
@@ -75,9 +76,10 @@ async function request(url: string, init: RequestInit): Promise<Response> {
   throw new EditStateApiError(kind, response.status, code, uncertainSave ? 'unknown' : 'rejected');
 }
 
-export async function getAssetEditState(assetId: string, signal: AbortSignal, options?: { requireRecipeVersion: 18 }): Promise<EditStateResponse> {
+export async function getAssetEditState(assetId: string, signal: AbortSignal, options?: { requireRecipeVersion: 18 }): Promise<EditStateResponse & { editScope?: string }> {
   const response = await request(`/api/assets/${encodeURIComponent(assetId)}/edit-state`, { signal });
-  return checkedResponse(await readResponse(response), assetId, options?.requireRecipeVersion);
+  const state = checkedResponse(await readResponse(response), assetId, options?.requireRecipeVersion);
+  return { ...state, editScope: response.headers.get('X-GenzoRoom-Edit-Scope') ?? undefined };
 }
 
 export async function getAssetEditStatuses(assetIds: string[], signal: AbortSignal): Promise<AssetEditStatuses> {
@@ -112,12 +114,12 @@ export async function getRawAssetEditStatuses(assetIds: string[], signal: AbortS
   return Object.fromEntries(ids.map(id => [id, edited[id] === null ? undefined : edited[id] as boolean]));
 }
 
-export async function putAssetEditState(assetId: string, snapshot: EditStateSnapshot, expectedRevision: number, saveId: string): Promise<Required<EditStateResponse>> {
+export async function putAssetEditState(assetId: string, snapshot: EditStateSnapshot, expectedRevision: number, saveId: string, editScope = ''): Promise<Required<EditStateResponse>> {
   const controller = new AbortController();
   const timeout = globalThis.setTimeout(() => controller.abort(), 15000);
   try {
     const response = await request(`/api/assets/${encodeURIComponent(assetId)}/edit-state`, {
-      method: 'PUT', headers: { 'Content-Type': 'application/json' }, signal: controller.signal,
+      method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-GenzoRoom-Edit-Scope': editScope }, signal: controller.signal,
       body: JSON.stringify({ ...snapshot, expectedRevision, saveId }),
     });
     try {

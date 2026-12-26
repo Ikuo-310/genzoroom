@@ -1606,3 +1606,17 @@ describe('per-asset local save state', () => {
     expect(latest.localStateFor(first)).toMatchObject({ dirty: false, savedNonDefaultRecipe: true });
   });
 });
+
+it('pins the load scope across retries and rejects a profile change during photo switching', async () => {
+  api.get.mockResolvedValueOnce({ state: null, editScope: 'one' });
+  await mount();
+  editTemperature(12);
+  commitEdit();
+  api.put.mockRejectedValueOnce(new EditStateApiError('network'));
+  await act(async () => { await latest.save(first); await latest.save(first); });
+  expect(api.put.mock.calls[0][4]).toBe('one');
+  expect(api.put.mock.calls[1]).toEqual(api.put.mock.calls[0]);
+  api.get.mockResolvedValueOnce({ state: null, editScope: 'two' });
+  await mount(second);
+  expect(latest.loadError).toBe('profile_changed');
+});

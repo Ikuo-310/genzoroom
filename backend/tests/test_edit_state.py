@@ -13,7 +13,7 @@ import httpx
 
 from edit_state import validate_snapshot
 from edit_store import SCHEMA, SCHEMA_VERSION
-from main import app
+from main import app, edit_profile_scope
 
 ASSET_ID = UUID("12345678-1234-4234-9234-123456789abc")
 PATH = f"/assets/{ASSET_ID}/edit-state"
@@ -73,7 +73,7 @@ class EditStateApiTests(unittest.TestCase):
     def request(self, method, body=None):
         async def run():
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://testserver") as client:
-                return await client.request(method, PATH, json=body)
+                return await client.request(method, PATH, json=body, headers={"X-GenzoRoom-Edit-Scope": edit_profile_scope()})
         return asyncio.run(run())
 
     def code(self, response):
@@ -595,3 +595,40 @@ class EditStateApiTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_old_tab_cannot_create_or_replace_edits_in_another_profile(tmp_path):
+    import storage
+    import edit_store
+
+    async def exercise():
+        header = "X-GenzoRoom-Edit-Scope"
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            for revision in (0, 1):
+                for change_url in (False, True):
+                    user = str(uuid4())
+                    root = tmp_path / str(uuid4())
+                    url = "http://one.invalid"
+                    storage.configure_profile(root, url, user)
+                    storage.DB_PATH.parent.mkdir(parents=True)
+                    if revision:
+                        edit_store.put_edit_state(ASSET_ID, 0, uuid4(), state())
+                    scope = (await client.get(PATH)).headers[header]
+                    pending = payload(revision=revision)
+                    storage.configure_profile(root, "http://two.invalid" if change_url else url,
+                                              user if change_url else str(uuid4()))
+                    storage.DB_PATH.parent.mkdir(parents=True)
+                    if revision:
+                        edit_store.put_edit_state(ASSET_ID, 0, uuid4(), state())
+                    before = (await client.get(PATH)).json()
+                    for headers in ({}, {header: scope}):
+                        denied = await client.put(PATH, json=pending, headers=headers)
+                        assert denied.status_code == 409 and denied.json()["detail"]["code"] == "profile_changed"
+                    assert (await client.get(PATH)).json() == before
+                    assert edit_store.list_export_queue() == []
+                    storage.configure_profile(root, url, user)
+                    for _ in range(2):
+                        saved = await client.put(PATH, json=pending, headers={header: scope})
+                        assert saved.status_code == 200 and saved.json()["revision"] == revision + 1
+
+    asyncio.run(exercise())

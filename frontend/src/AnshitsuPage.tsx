@@ -237,7 +237,7 @@ export function AnshitsuPage() {
       setRawStatusRefresh(value => value + 1);
   }, [assetId, rawDocument?.assetId, rawDocument?.settings?.recipeRevision, rawDocument?.status, usesLightcraft]);
   const canEdit = developmentEngine === 'jpeg' && !!activeDetail && supportsEditing(activeDetail);
-  const { session, dispatch, canUndo, organizeHistory, loadStatus, save, discard, retryLoad, pauseAutosave, resumeAutosave, autosaveError,
+  const { session, dispatch, canUndo, organizeHistory, loadStatus, loadError, save, discard, retryLoad, pauseAutosave, resumeAutosave, autosaveError,
     recipeChangeRevision,
     saveEditedAssetsForExit, resumeAfterExitFailure, localStateFor, retainForUndo } = useAssetEdits(assetId, canEdit, workspaceKeyboardBlocked, {
       onEdit: clearExclusionUndo, undo: () => undoExclusionRef.current(),
@@ -1250,7 +1250,7 @@ export function AnshitsuPage() {
               <ColorGradingAdjustmentControls assetId={assetId} recipe={session.recipe} dispatch={dispatch} onOpenContextMenu={openSliderMenu} onOpenRangeMenu={openRangeMenu} />
             </AdjustmentCategory>
           </> : canEdit ? <div role="status" className={loadStatus === 'error' ? 'error-text' : undefined}>
-            <p>{t(loadStatus === 'error' ? 'workspace.editStateLoadFailed' : 'workspace.editStateLoading')}</p>
+            <p>{t(loadError === 'profile_changed' ? 'workspace.saveError.profile_changed' : loadStatus === 'error' ? 'workspace.editStateLoadFailed' : 'workspace.editStateLoading')}</p>
             {loadStatus === 'error' && <button type="button" className="tool-button" onClick={retryLoad}>{t('workspace.retry')}</button>}
           </div> : !developmentEngine ? <p role="status">{t(developmentEngineLoading ? 'workspace.developmentPolicy.loading' : 'workspace.developmentPolicy.error')}</p>
           : rawDocument?.crop.active ? <RawCropControls key={assetId} raw={rawDocument} disabled={workspaceKeyboardBlocked} /> : rawDocument ? <RawAdjustmentControls curveHistogram={rawScopeData?.histogram ?? null} raw={{ ...rawDocument, changeControls: values => {
@@ -1348,7 +1348,7 @@ export function AnshitsuPage() {
     {excludeFailure && <p className="workspace-autosave-warning" role="alert">{t('workspace.excludeFailed')}</p>}
     {excluding && <p className="workspace-save-status" role="status">{t('workspace.editStateSaving')}</p>}
     {switching && <p className="workspace-save-status" role="status">{t('workspace.editStateSaving')}</p>}
-    {autosaveError && <p className="workspace-autosave-warning" role="alert">{t('workspace.autosaveFailed')}</p>}
+    {autosaveError && <p className="workspace-autosave-warning" role="alert">{t(autosaveError === 'profile_changed' ? 'workspace.saveError.profile_changed' : 'workspace.autosaveFailed')}</p>}
     {exitSaving && <div className="workspace-save-backdrop"><section role="status" className="workspace-save-dialog">
       <p>{t('workspace.exitSaving')}</p>
     </section></div>}
