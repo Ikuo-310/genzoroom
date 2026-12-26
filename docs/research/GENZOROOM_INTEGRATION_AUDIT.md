@@ -229,13 +229,13 @@
 | B-1 | High | 修正・独立レビューPASS | 承認済み仕様変更。RAWも明示予約と確認で通常Trashへ移動。COVER・元所属・解除検査とAlbum保持を確認 |
 | B-2 | High | 修正・独立レビューPASS | 既知の重複先所有競合をTag／Album書込み前に拒否、後発競合はStack書込み直前にも照合 |
 | B-3 | High | 修正・独立レビューPASS | 既知の解放依存不成立を先行Album書込み前に拒否、依存元・先への伝播と独立操作の継続 |
-| B-4 | Medium | 修正済み・独立レビュー待ち | R-01。応答不明は再送停止、既知IDは照合後に登録のみ再開。模擬通信16件合格 |
+| B-4 | Medium | 独立レビュー保留（追加修正1件） | Retry／再起動の再送防止は静的確認。Queue解除・Undoで記録を失う経路の警告／明示操作が不足 |
 | C-1 | High | 修正・独立レビューPASS | 診断ごとに新規プロフィール。同一接続先でも通常runの復旧・登録0件を確認 |
 | C-2 | High | 修正・独立静的レビューPASS（開発版NASで許可・拒否確認） | 両Docker版で接続元CIDR必須。nginxの許可・403を確認。開発版NASの許可・拒否を確認。配布版・他の接続経路は別途確認 |
 | C-3 | Medium | 修正・独立レビューPASS | プロフィール変更後の旧タブからの保存を防止 |
 | C-4 | Medium | 修正・独立レビューPASS | 終了・再起動でのサムネイル更新予約消失と古い公開画像の残留を防止 |
 
-初回 Critical 0／High 6／Medium 3／Low 0。独立静的レビュー完了はHigh 6件（C-2の開発版NAS確認済み、配布版の確認は未実施）、Mediumは独立レビュー完了2件、B-4は修正済み・独立レビュー待ち。**総合判定はFAILのまま**とし、全対応後に残存リスクと必要な受入条件を再評価する。
+初回 Critical 0／High 6／Medium 3／Low 0。独立静的レビュー完了はHigh 6件（C-2の開発版NAS確認済み、配布版の確認は未実施）、Mediumは独立レビュー完了2件、B-4は追加指摘により独立レビュー保留。**総合判定はFAILのまま**とし、全対応後に残存リスクと必要な受入条件を再評価する。
 
 ### 第1段階：B-2・B-3修正と独立レビュー
 
@@ -281,8 +281,16 @@ WSLの一時領域で非root nginx 1.30.9を使用。起動スクリプトの出
 
 両Commitの実リモートと連続する親基準、限定変更範囲を確認し、C-3・C-4の独立静的レビューはPASSとする。Dot自身でテスト再実行や実機ブラウザー・Docker再起動検証はしていない。B-4はCodexがUpload応答不明と出力ID取得後の失敗の区別を調査中、利用制限により停止した。現行実リモートにはB-4の確定修正はない。ローカルの途中変更の有無は次の開始前に確認すること。総合判定はB-4が未確定のためFAILを維持する。
 
+### 第4段階：B-4独立レビュー（2026-12-27）
+
+実装Commit [`39eca89a9c14ae9df7f17e8831a45e18d22b2ed7`](https://github.com/Ikuo-310/genzoroom/commit/39eca89a9c14ae9df7f17e8831a45e18d22b2ed7)（基準 `11783cb8e34c4a0f365f5f46e1e3b839c978c7d2`、21ファイル）。Dotは実リモートHEADと比較差分、関連するQueue・Runtime・Registrar・UI・DB移行・Smokeの実装および回帰テストを静的照合した。SQLite v10の送信前記録・応答後ID確定、worker所有権と外部POSTの順序、同一Queue／凍結内容／時刻の照合、原本・既存出力のハッシュ／出力サイズ／生存・所有者／Stack照合、B-2のTag／Album前の再検査、成功時のQueue削除に伴う記録削除を確認。JPEGの時刻再利用は維持。模擬通信16ケース、Backend 571件、Frontend 122件、型チェック・ビルド、Smoke内SQL個別実行はCodexの報告であり、Dot自身の実行ではない。
+
+**追加指摘 B-4a：Queue解除・Undoによる未確定記録の消失（Medium、静的確認）。** `backend/edit_store.py` 229・545–556行で既知／不明のUpload記録はQueue削除に連動して消失する。これは明示的な新規出力のために必要な操作だが、`frontend/src/useExportManagement.ts` 224–263行は失敗itemを警告なしに解除し、同315行のUndoは通常enqueueで新Queueを作る。その結果、Undoで元に戻したつもりでもUpload状態は消失し、通常Startで警告なく再生成・再送し得る。GalleryPage.tsx 1153・1200・1237行とAnshitsuPage.tsx 290行にも直接解除経路がある。現行の警告はStart／Retry確認に限られ、解除・復元前には表示されない。既存出力がある場合の重複が発生し得るため、通常のQueue解除と既知／不明Upload記録の明示破棄を区別し、後者は事前に日英で警告・確認する。Undoで記録を失った通常Queueを暗黙に復元しない（当該itemをUndo対象外にする等、既存通常QueueのUndoを維持する最小の方法）。複雑な復旧機構や自動削除は追加しない。再現テストは隔離DB・模擬通信で実施し、既知／不明、解除キャンセル、明示解除、新規出力、通常QueueのUndo、各UI経路を確認する。
+
+B-4は本来のRetry／再起動防止処理を静的確認したが、上記の解除・Undo経路が残るため独立レビュー保留。総合判定FAILを維持する。実機・本番Immich・NAS・配布Docker全体のSmokeは未実施。外部API間の厳密な一回性は保証しない。
+
 ### 後続工程の進め方
 
-B-4は `11783cb` から再開し修正済み・独立レビュー待ち。関連Backend 571件（Export 305件、旧版移行1件、Storage・Recipe・History 265件）、Frontend 122件、型チェック、ビルド合格。旧版移行fixtureはv10の表を除外するよう修正。配布Smoke内のSQLは隔離DBで個別実行し合格。Docker全体、実機、実Immichは未検証。次はDotの独立レビューを待つ。工程の順序・実装範囲は各着手前にユーザーと確認する。データ保全の指摘解消を優先し、Preview等の性能最適化は別工程とする。
+B-4は `11783cb` から再開し修正済み・独立レビュー待ち。関連Backend 571件（Export 305件、旧版移行1件、Storage・Recipe・History 265件）、Frontend 122件、型チェック、ビルド合格。旧版移行fixtureはv10の表を除外するよう修正。配布Smoke内のSQLは隔離DBで個別実行し合格。Docker全体、実機、実Immichは未検証。Dot独立レビューでB-4aを追加指摘し、最小修正と再レビューを待つ。工程の順序・実装範囲は各着手前にユーザーと確認する。データ保全の指摘解消を優先し、Preview等の性能最適化は別工程とする。
 
 Immich v4.0.0の上流ソースもDotが追加静的照合した。[RAW分類一覧](https://github.com/immich-app/immich/blob/v4.0.0/server/src/utils/mime-types.ts) のraw mapの拡張子集合はv3.3.3と同じ。Immichの内部分類をそのままGenzoRoomのRAW保護条件とみなさない。また [Stack controller](https://github.com/immich-app/immich/blob/v4.0.0/server/src/controllers/stack.controller.ts) ではPATCHが現行標準、従来のPUTも同じupdate処理へ委譲する互換経路として残り、v5で削除する旨のTODOがある。今回の修正ではPUT→PATCH移行を行わない。v4系の実サーバー全APIの互換性・競合条件は網羅的に検証していない。旧バージョンでの検証結果は履歴として残す。
