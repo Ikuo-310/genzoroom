@@ -6,69 +6,50 @@ Internal changes are omitted unless they affect users.
 
 ## [Unreleased]
 
-### Added
+## [0.5.0] - 2026-12-27
 
-- In Develop, use Ctrl+Shift+Up/Down (Command+Shift on macOS) to jump between category headers.
-- Windows Desktop adds a Scope submenu to View for selecting Histogram, Waveform, RGB Parade and Vectorscope, changing RGB / Y Only display and toggling the current scope's magnification. Numpad 4 / 5 / 6 / 7 directly select Waveform / RGB Parade / Vectorscope / Histogram.
+Docker release with integration and data-integrity fixes. Windows Desktop changes are documented below for development and validation only; this release does not introduce a stable Windows installer.
 
+### Breaking changes
 
-- Windows Desktop displays a LightCraft Histogram for RAW and supported non-RAW photos, synchronized with development Previews and Before/After viewing.
-- Windows Desktop adds Waveform and RGB Parade scopes for LightCraft previews, with RGB or Y Only Waveform display and shared Normal / ×5 shadow magnification.
-- Windows Desktop displays a real-time, channel-aware Histogram behind the point-curve graph.
-- Windows Desktop adds a LightCraft Vectorscope with 75% color targets, a skin-tone guide and Normal / ×5 magnification. Its display follows the adopted Preview; Numpad Decimal toggles magnification.
-
-### Fixed
-
-- Develop keyboard navigation moves correctly from Lens Corrections, works from the workspace background, and preserves local Scope resize and Color Mixer controls.
-- Windows Desktop keeps Histogram display aligned during Curve, Color Mixer and Point Color edits, and preserves Region Preview behavior.
-- Windows Desktop allows users to discard unconfirmed edits and leave the darkroom when an edit operation cannot be confirmed.
+- **Docker access control:** `GENZOROOM_ALLOWED_CIDRS` is now required. Specify the trusted IPv4 and/or IPv6 source networks as a comma-separated list before updating or starting the container. Unset, empty, invalid or unrestricted values prevent startup. nginx rejects requests from disallowed peers on all routes with HTTP 403. Use the matching Compose files and see the Trusted client networks section of the deployment guide for NAT and proxy considerations.
+- **Database:** updates the SQLite schema to v10. Existing profile-specific storage from v0.4.0 is retained. Stop the container and back up the persistent storage before updating; older builds that do not support this schema require restoring the pre-upgrade backup.
 
 ### Changed
 
-- Windows Desktop (development/validation) updates its Native development engine from LightCraft v0.20.0 to v0.24.0 while retaining the existing preview, scope, geometry, editing, and export contracts. Recipes from a different Native engine identity are preserved without automatic migration. Docker remains on its separate JPEG engine and editing database.
-- Develop item navigation now uses Ctrl with the arrow keys (Command on macOS), replacing Shift.
-- In Histogram and Waveform, RGB channel controls are disabled while Y Only is active. Use Y Only to return to the previously selected RGB channels.
-
-
-- Windows Desktop RAW edits now use History as the single save path.
-- Histogram uses a black plot background and an expanded plotting area with closer axis labels. Scope data remains aligned with the displayed Preview during temporary special previews and is restored with the corresponding baseline when an operation is cancelled.
+- Develop item navigation uses Ctrl with the arrow keys (Command on macOS) instead of Shift. Ctrl+Shift+Up/Down (Command+Shift on macOS) moves between category headers.
+- RAW photos can now be explicitly reserved for normal Trash during Stack editing, under the same rules as other formats. Current COVERs and added non-members remain protected; original photos are not automatically deleted.
 
 ### Fixed
 
-- Windows Desktop Color Mixer target adjustments no longer make the edit History unavailable when the valid `mixerTarget` step is reloaded.
-- Windows Desktop Point Color edits keep Native interaction, Draft Preview and the single History save for a gesture in sync; uncertain saves are retained for recovery instead of being discarded during photo changes.
-- Windows Desktop RAW photo changes recover workspace release or discard failures before opening the next photo, and release editing resources after workspace termination is confirmed.
-- Windows Desktop Curve edits can retry the same History save after Pointer Up, and RAW workspace discard avoids a duplicate save.
-- Windows Desktop retrieves the full RAW History list without a response-size cap while retaining up to 200 entries.
-- Windows Desktop RAW Preview Diagnostics was updated for the LightCraft v0.20.0 integration and reports supported timings without obsolete StageCache, execution/fallback inference, memory accounting or PNG equality checks. RAW Viewer Benchmark now uses the matching `nativeMs` response field.
+- Prevented Tag and Album changes for known conflicting Stack ownership during Export, and rejected Stack changes with unresolved membership dependencies before their Album writes.
+- Prevented a stale JPEG editing tab from saving into a different Immich profile after changing server or user.
+- Restored rendered-thumbnail update scheduling after a restart when the published thumbnail no longer matches the saved Recipe. The last successful image remains available while regeneration is pending.
+- Improved Develop keyboard navigation from Lens Corrections and the workspace background while preserving local Scope resize and Color Mixer controls.
 
-### Added
+### Windows Desktop (development and validation)
 
-- Windows Desktop can copy and paste development settings between photos from the Viewer or Native Edit menu. The 25-item selection dialog excludes Crop and Straighten by default; paste omits incompatible white balance settings and History shows the source filename. Shortcut labels come from the shared registry with platform-specific Ctrl/Alt or ⌘/⌥ notation; Native menu accelerators are not registered. Windows Desktop operation was confirmed by the user after integration. Mac Native Desktop is not yet in the validation scope.
+**New and improved editing controls**
 
-- Windows Desktop adds a Calibration category for shadows tint and RGB primary hue and saturation, with independent toggle and reset for LightCraft-supported RAW and JPEG originals.
+- Added LightCraft Histogram, Waveform, RGB Parade and Vectorscope displays synchronized with adopted development Previews and Before/After viewing, including supported non-RAW images. The View menu and Numpad 4/5/6/7 select scopes. Waveform supports RGB and Y Only modes; shared scope magnification includes Normal and ×5, and the Vectorscope includes 75% color targets and a skin-tone guide. Numpad Decimal toggles magnification. Y Only temporarily disables RGB channel controls and restores their previous selection when turned off.
+- Added a real-time, channel-aware Histogram behind the point-curve graph. Improved Histogram layout and kept scope data aligned with temporary previews and cancellation.
+- Added copying and pasting of development settings from the Viewer or Native Edit menu, with a 25-item selection dialog. Crop and Straighten are excluded by default; incompatible white balance settings are omitted and History identifies the source photo.
+- Added Calibration adjustments for shadows tint and RGB primary hue and saturation, with independent toggle and reset.
+- Added Point Color sampling and editing with ordered swatches, eight adjustment controls, individual and full reset, and deletion. The transient Show Range overlay works in Whole and Region Previews, including slider Drafts, without changing History, Recipes, Export or rendered thumbnails.
+- Improved Color Mixer with Hue gradients and targeted Hue, Saturation and Luminance adjustments, shared Viewer magnification and one History step per drag.
+- Added Camera Local Tone Mapping for supported camera data. Grouped Color Grading and Color Mixer under Color, with separate white balance and full Color reset History actions.
+- Preserved adjustment-panel categories, Mixer/Grading/Lens Corrections/Defringe folds, selected Mixer color and selected Grading band across photos and app restarts.
 
-- Windows Desktop adds a transient Point Color `Show Range` Preview for the selected swatch, using LightCraft's existing range Overlay in Whole and Region views, including slider Drafts. The setting is not saved to History or Recipes and does not affect Export or rendered thumbnails. Available for RAW and Native-accepted non-RAW images; Docker is unchanged.
+**Engine, persistence and recovery**
 
-- Windows Desktop adds Point Color sampling and editing with ordered color swatches, eight adjustment controls, per-control Reset, color deletion and full Point Color Reset, integrated with History, Recipe and RAW Export settings.
+- Updated the Native development engine from LightCraft v0.20.0 to v0.24.0, retaining existing preview, scope, geometry, editing and export contracts. Unsupported originals do not fall back to Docker's separate JPEG WebGPU/CPU engine. Windows and Docker keep independent editing databases.
+- RAW edits use History as the single save path. Recipes from incompatible Native engine identities are retained but not applied; the first confirmed edit establishes a current-identity Recipe. No bulk migration is performed. Exports and rendered thumbnails restore saved Native settings in independent sessions. Export creates a JPEG without changing the original.
+- Improved Color Mixer target and Point Color History recovery, Curve save retries, workspace release and discard recovery, photo changes and scope synchronization. Unconfirmed edits can be discarded explicitly when leaving the darkroom. Preserved false values for Native outlier noise reduction during reset and complete Recipe/History restoration. RAW History can retrieve up to 200 retained entries without a response-size cap.
+- Updated RAW Preview Diagnostics to report supported timings and removed obsolete StageCache, fallback, memory and PNG equality checks; RAW Viewer Benchmark uses the matching `nativeMs` response field.
+- Prevented an interrupted Export from being regenerated with an incompatible Native engine identity. Diagnostic and manual launches use independent profiles rather than the normal editing database and Export Queue.
+- Native Export now records upload attempts before sending and stops retries when an upload outcome is unknown. A saved output ID permits registration alone after checking the source, output, existing Stack and frozen edits. Removing and re-adding a Queue item (including Undo after removal) can still create a duplicate output; inspect Immich before starting a new export.
 
-- Windows Desktop Color Mixer Hue sliders show a gradient for each color band to indicate the direction of the hue shift.
-
-- Windows Desktop LightCraft development adds Hue, Saturation and Luminance targeted adjustment for the Color Mixer, with shared Viewer magnification and one History step per drag.
-- Windows Desktop Native development preserves the adjustment-panel categories, Mixer/Grading/Lens Corrections/Defringe folds, selected Mixer color, and selected Grading band across photos and app restarts.
-- Windows Desktop LightCraft development adds a Camera Local Tone Mapping toggle for images with supported camera tone-map data.
-- Windows Desktop LightCraft development groups Color Grading and the Color Mixer under the Color category and adds separate WB-only and full Color Reset History actions.
-
-### Changed
-
-- Earlier in this development cycle, Windows Desktop (development/validation) adopted LightCraft v0.20.0 as the shared Native engine for RAW and Native-accepted non-RAW originals. Docker remains on its separate JPEG WebGPU/CPU path, and the two editions keep independent editing databases.
-- Windows Desktop Recipes use the current Native engine identity. An incompatible older Recipe is retained and is not applied; the darkroom can open from Native import defaults, and the first confirmed edit establishes a current-identity Recipe. No bulk Recipe migration is performed.
-- Windows Desktop Native Detail Reset and complete Recipe/History restoration preserve `nr_outliers=false` for RAW images even when Native JSON omits the false field. Partial updates keep their omitted-field behavior.
-- Windows Desktop rendered thumbnails and JPEG Export restore saved Native settings in independent Native sessions and continue through the existing Export Queue and Immich registration flow. Export creates a JPEG and does not modify the original.
-
-### Known limitations
-
-- Windows Desktop remains in development and validation; this migration does not introduce a stable general-purpose Windows installer. LightCraft decides which image originals it can read, and unsupported originals do not fall back to the Docker JPEG engine.
+Windows Desktop and macOS distribution are not part of this Docker release.
 
 ## [0.4.0] - 2026-11-20
 
