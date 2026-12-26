@@ -80,7 +80,7 @@ def test_maximum_vectorscope_whole_jsonrpc_line_fits_mcp_and_probe_stdout_limits
     assert len(response_line) > base64_payload_bytes, 'the measured size must include JSON framing and metadata'
 
     probe_replies = [
-        {'jsonrpc': '2.0', 'id': 1, 'result': {'serverInfo': {'name': 'lightcraft', 'version': '0.20.0'}}},
+        {'jsonrpc': '2.0', 'id': 1, 'result': {'serverInfo': {'name': 'lightcraft', 'version': '0.24.0'}}},
         {'jsonrpc': '2.0', 'id': 2, 'result': {'structuredContent': {'importedIds': [1]}}},
     ]
     probe_stdout = b''.join((json.dumps(reply, separators=(',', ':')) + '\n').encode('utf-8')

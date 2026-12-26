@@ -101,6 +101,10 @@ def test_native_all_reset_history_recipe_restore(local, tmp_path, monkeypatch, m
                     if exposure:
                         reset = await patch(http, reset, {'light.exposure':exposure})
                         reset = await operation(http, reset, 'commit', body(reset) | {'kind':'control','metadata':{'control':'light.exposure'}})
+                        undone = await operation(http, reset, 'undo')
+                        assert undone['nativeMatchesRecipe'] and undone['values']['light.exposure'] == 0
+                        reset = await operation(http, undone, 'redo')
+                        assert reset['nativeMatchesRecipe'] and reset['values']['light.exposure'] == exposure
                     await http.delete(f'/api/raw/workspaces/{reset["workspaceId"]}')
                     _, response = await open_asset(http, reset['assetId'])
                     reset = response.json()

@@ -223,6 +223,28 @@ def test_real_subprocess_oversized_stdout_is_rejected_and_drained():
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("name,args", [
+    ("render_preview", {"id": 1}),
+    ("render_region_preview", {"operation": "render"}),
+])
+def test_image_metadata_mirror_is_checked_before_normalization(name, args):
+    async def run():
+        reader = asyncio.StreamReader()
+        content = [{"type": "image"}, {"type": "text", "text": '{"width":16}'}]
+        result = {"isError": False, "content": content, "structuredContent": {"width": 16}}
+        client = LightCraftMCP(reader, PipeWriter(lambda m: reply(reader, m, result)), 9)
+        try:
+            assert await client.call_tool_result(name, args) == {"isError": False, "content": content}
+            result["structuredContent"]["width"] = 17
+            with pytest.raises(MCPToolError, match="lightcraft_invalid_preview"):
+                await client.call_tool_result(name, args)
+            plan = await client.call_tool_result("render_region_preview", {"operation": "plan"})
+            assert plan["structuredContent"] == {"width": 17}
+        finally:
+            await client.close()
+    asyncio.run(run())
+
+
 def test_preview_envelope_above_one_mib_preserves_existing_tool_contract():
     from lightcraft_mcp import MAX_PREVIEW_LINE_BYTES
     async def run():

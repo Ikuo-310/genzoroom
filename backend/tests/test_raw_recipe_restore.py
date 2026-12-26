@@ -795,7 +795,7 @@ def test_raw_reset_clears_recipe_history_reopens_defaults_and_saves_current_tupl
                 assert changed.status_code == 200
                 await operation(http, changed.json(), "commit", commit_body(changed.json()))
                 current_identity = api._history_identity
-                assert current_identity["engineVersion"] == ENGINE_VERSION == "0.20.0"
+                assert current_identity["engineVersion"] == ENGINE_VERSION == "0.24.0"
                 assert current_identity["engineCommit"] == ENGINE_COMMIT
                 assert children[-1].photos[1]["settings"]["light"]["exposure"] == 1.25
         finally:

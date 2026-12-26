@@ -319,6 +319,21 @@ class LightCraftMCP:
                 except (KeyError, TypeError, ValueError, AttributeError):
                     pass
             raise MCPToolError()
+        # v0.24 mirrors image metadata in structuredContent. Keep the ordered content
+        # contract for image consumers, but never discard a conflicting second copy.
+        if "structuredContent" in result and (name == "render_preview" or
+                (name == "render_region_preview" and arguments.get("operation") == "render")):
+            try:
+                block = result["content"][1]
+                text = block["text"]
+                if block["type"] != "text" or not isinstance(text, str) or len(text) > 16 * 1024:
+                    raise ValueError()
+                metadata = _decode(text.encode("utf-8"))
+                if not isinstance(metadata, dict) or result["structuredContent"] != metadata:
+                    raise ValueError()
+            except (IndexError, KeyError, TypeError, ValueError, RecursionError):
+                raise MCPToolError("lightcraft_invalid_preview") from None
+            del result["structuredContent"]
         return result
 
     async def close(self, *, drain_stdout=False, wait_stdout=False):

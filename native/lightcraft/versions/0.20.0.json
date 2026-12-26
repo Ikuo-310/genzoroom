@@ -1,0 +1,50 @@
+{
+  "patches": [
+    {
+      "file": "patches/0001-v0.20.0-whole-frame.patch",
+      "purpose": "Expose Whole/Region rendering, Histogram/WFM/Vectorscope contracts and headless resident lifecycle",
+      "targets": [
+        "Cargo.lock",
+        "crates/engine/src/cmd/develop.rs",
+        "crates/engine/src/lib.rs",
+        "crates/engine/src/media/quick.rs",
+        "crates/engine/src/media/render.rs",
+        "crates/engine/src/slide_title.rs",
+        "crates/engine/src/tests.rs",
+        "crates/gpu/src/render.rs",
+        "crates/mcp/Cargo.toml",
+        "crates/mcp/src/headless.rs",
+        "crates/mcp/src/lib.rs",
+        "crates/mcp/src/preview.rs",
+        "crates/mcp/src/region_schema.json",
+        "crates/mcp/src/tests.rs",
+        "crates/mcp/src/tools.rs",
+        "crates/mcp/src/vectorscope.rs",
+        "crates/mcp/src/waveform.rs",
+        "crates/pipeline/src/geometry.rs",
+        "crates/pipeline/src/lib.rs",
+        "crates/ui-egui/src/render.rs"
+      ],
+      "sha256": "bf4f348a545c83d46e3c80daa747aa8b0212479df558490441a3256946d36b4a",
+      "files": 20,
+      "insertions": 1904,
+      "deletions": 45
+    }
+  ],
+  "commit": "192ff72923c39e6623f2c7ff67ab3a119deb8071",
+  "version": "0.20.0",
+  "wholeFrameContract": 1,
+  "developmentTargetDir": "target-p1a-histogram",
+  "cropEditContract": 1,
+  "beforeAfterContract": 1,
+  "draftContract": 1,
+  "regionContract": 1,
+  "geometryDescriptorContract": 2,
+  "wbContract": 1,
+  "pointColorRangeContract": 1,
+  "sharpenPreviewContract": 1,
+  "headlessResidentContract": 1,
+  "histogramContract": 1,
+  "waveformContract": 2,
+  "vectorscopeContract": 1
+}

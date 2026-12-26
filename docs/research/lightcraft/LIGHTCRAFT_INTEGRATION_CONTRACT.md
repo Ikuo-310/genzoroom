@@ -1,6 +1,8 @@
 # GenzoRoom / LightCraft 恒久統合契約
 
-この文書は今後のLightCraft更新に共通する責務と接続の原則を定める。現行動作は[architecture](../../architecture.md)と[Vectorscope統合完了記録](SCOPE_INTEGRATION.md#15-p3-vectorscope実装完了監査2026-11-30)、v0.20.0の移植手順と履歴は[移植計画](LIGHTCRAFT_V020_UPGRADE_PLAN.md)を参照する。現行Native scope契約はHistogram 1／Waveform 2／Vectorscope 1。通常Wholeは4 content、Vectorscopeは第4 textの`genzoroom-vectorscope-v1:`に続く352,264文字で、復号後264,196 bytes。特殊Wholeは既存2 contentでscope binaryを転送しない。内部metadata fieldは公開応答前に取り除く。artifact gateはmanifest／receiptの契約・patch identity・実EXE SHAを照合し、build.pyがschema markerと実応答をprobeする。Backend admissionに独立schema marker検査は設けず、Preview応答時にcontent形状、固定長、paddingとBase64を検証する。旧契約fallbackはない。
+この文書は今後のLightCraft更新に共通する責務と接続の原則を定める。現行動作は[architecture](../../architecture.md)と[v0.24.0移植記録](LIGHTCRAFT_V024_PORT_RESULT.md)および[Vectorscope統合完了記録](SCOPE_INTEGRATION.md#15-p3-vectorscope実装完了監査2026-11-30)、v0.20.0の移植手順と履歴は[移植計画](LIGHTCRAFT_V020_UPGRADE_PLAN.md)を参照する。現行Native scope契約はHistogram 1／Waveform 2／Vectorscope 1。通常Wholeは4 content、Vectorscopeは第4 textの`genzoroom-vectorscope-v1:`に続く352,264文字で、復号後264,196 bytes。特殊Wholeは既存2 contentでscope binaryを転送しない。内部metadata fieldは公開応答前に取り除く。artifact gateはmanifest／receiptの契約・patch identity・実EXE SHAを照合し、build.pyがschema markerと実応答をprobeする。Backend admissionに独立schema marker検査は設けず、Preview応答時にcontent形状、固定長、paddingとBase64を検証する。旧契約fallbackはない。
+
+v0.24.0 の画像応答では、Whole（Crop・一時表示を含む）と Region render の第2 content の JSON metadata が `structuredContent` にも入る。`LightCraftMCP.call_tool_result` は重複分がある場合に内容を照合し、不一致をエラーにする。一致する重複分を除いて既存の画像検証に渡す。Region plan と通常コマンドの structured 応答はそのまま保持する。`build.py` は通常 Whole・Crop・Region render の実応答で両者の一致を検査する。
 
 ## 責務境界
 
@@ -39,4 +41,4 @@ GenzoRoomは通信・session・操作エラーを扱い、原本の意図しな�
 4. Native build成果物の実binary、manifest、receipt、patch、固定commitの整合を確認する。versionだけでなく実binaryのschema・応答種別とSHA-256 receiptを検証する。
 5. 次回更新では旧patchを機械的に全面移植せず、上流標準APIと必要なアプリケーション機能を再評価する。上流標準で実現可能になった独自APIのpatchは削除候補とし、同等機能の確認後に廃止する。
 
-現行mainではmanifestがv0.20.0の固定upstream commit、正式managed patchのtargets／digest／行数、開発用出力先、Native契約番号の唯一の管理値正本である。現在のpatch責務別索引、実装詳細へのリンク、clean checkoutからのbuild・receipt・resolver確認手順は[更新ガイド](UPDATE_GUIDE.md)を参照する。v0.18.1の`0002`／`0003`やfeature branchのP1 manifestは当時の履歴であり、現行patch構成として扱わない。
+現行mainではmanifestがv0.24.0の固定upstream commit、正式managed patchのtargets／digest／行数、開発用出力先、Native契約番号の唯一の管理値正本である。現在のpatch責務別索引、実装詳細へのリンク、clean checkoutからのbuild・receipt・resolver確認手順は[更新ガイド](UPDATE_GUIDE.md)を参照する。v0.18.1の`0002`／`0003`やfeature branchのP1 manifestは当時の履歴であり、現行patch構成として扱わない。

@@ -14,8 +14,8 @@ spec.loader.exec_module(build)
 
 def test_manifest_patch_digest_and_targets():
     value = build.manifest()
-    assert value["version"] == "0.20.0"
-    assert value["commit"] == "192ff72923c39e6623f2c7ff67ab3a119deb8071"
+    assert value["version"] == "0.24.0"
+    assert value["commit"] == "3fce8cc399e982319f362c7d819221fd1b379562"
     assert value['wholeFrameContract'] == 1
     assert value['histogramContract'] == 1
     assert value['waveformContract'] == 2
@@ -74,6 +74,14 @@ def test_sharpen_preview_manifest_rejects_invalid_contract(tmp_path, value):
     path.write_text(json.dumps({**build.manifest(), 'sharpenPreviewContract': value}), encoding='utf-8')
     with pytest.raises(ValueError, match='invalid sharpening preview contract'):
         build.manifest(path)
+
+
+def test_archived_020_manifest_preserves_the_scope_managed_tuple():
+    value = build.manifest(build.ROOT / 'versions/0.20.0.json')
+    assert value['version'] == '0.20.0'
+    assert value['commit'] == '192ff72923c39e6623f2c7ff67ab3a119deb8071'
+    assert value['patches'][0]['sha256'] == 'bf4f348a545c83d46e3c80daa747aa8b0212479df558490441a3256946d36b4a'
+    assert value['waveformContract'] == 2 and value['vectorscopeContract'] == 1
 
 
 def test_archived_010_manifest_and_patch_remain_reproducible():

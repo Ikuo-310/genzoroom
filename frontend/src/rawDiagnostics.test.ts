@@ -58,7 +58,7 @@ it('accepts the current Backend PNG response and its timing-only metadata throug
   const metadata = {
     trial: { index: 4, quality: 'full', temperature: 'cold', repeat: 1, group: 'full:cold:0' },
     measuredAt: '2026-11-20T06:05:02.419992+00:00',
-    contract: { lightcraftVersion: '0.20.0', engineCommit: '192ff72923c39e6623f2c7ff67ab3a119deb8071', previewContract: 1,
+    contract: { lightcraftVersion: '0.24.0', engineCommit: '3fce8cc399e982319f362c7d819221fd1b379562', previewContract: 1,
       binarySha256: 'b5d54c39e66671c9731b9f471e585d8262cd4f54963f0c93082d8dcf334d4c78' },
     source: { width: 4000, height: 3000, format: 'DNG', identity: 'fba06be9b32031e2948b569a8739583c7c26e015b1ccbb7cb5b99b1916d375e4' },
     settingsFingerprint: 'a89da28f38d78f2026b40399e5631ca175232c287ff1729dc29d60c14a6a1f69',

@@ -256,6 +256,8 @@ def probe_whole_frame(binary, spec):
                 raise ValueError('binary read-only WB candidate or error response mismatch')
         result = replies[8]['result']
         meta, _, _, _ = validate_waveform_response(result, vectorscope_contract=spec.get('vectorscopeContract') == 1)
+        if result.get('structuredContent') != meta:
+            raise ValueError('binary Whole structured metadata mismatch')
         image = next(c for c in result['content'] if c['type'] == 'image')
         png = base64.b64decode(image['data'], validate=True)
         frame = meta['frame']
@@ -291,6 +293,8 @@ def probe_whole_frame(binary, spec):
             if [c.get('type') for c in result.get('content', [])] != ['image', 'text']:
                 raise ValueError('binary Crop Edit content contract mismatch')
             meta = json.loads(next(c['text'] for c in result['content'] if c['type'] == 'text'))
+            if result.get('structuredContent') != meta:
+                raise ValueError('binary Crop Edit structured metadata mismatch')
             image = next(c for c in result['content'] if c['type'] == 'image')
             png = base64.b64decode(image['data'], validate=True)
             if meta.get('id') != 1 or meta.get('cropEdit') is not True or '_genzoroom_vectorscope' in meta or image['mimeType'] != 'image/png' \
@@ -328,7 +332,8 @@ def probe_whole_frame(binary, spec):
                     or full_meta.get('kind') != 'after' or full_meta.get('quality') != 'full':
                 raise ValueError('binary Before/Draft/Full response mismatch')
         if spec.get('regionContract') == 1:
-            probe_region(binary, source, spec['geometryDescriptorContract'], spec.get('vectorscopeContract') == 1)
+            probe_region(binary, source, spec['geometryDescriptorContract'], spec.get('vectorscopeContract') == 1,
+                         expected_version=spec['version'])
         if spec.get('pointColorRangeContract') == 1:
             run([sys.executable, str(ROOT / 'point_color_range_probe.py'), str(binary.resolve())])
         if spec.get('sharpenPreviewContract') == 1:
@@ -441,7 +446,7 @@ def probe_headless_resident(binary, spec):
             raise ValueError(f'binary Headless Resident response mismatch: {imported}')
 
 
-def probe_region(binary, source, descriptor_contract, vectorscope_contract=False):
+def probe_region(binary, source, descriptor_contract, vectorscope_contract=False, *, expected_version):
     """Verify the actual MCP Region schema and Engine-rendered Before/After windows."""
     process = subprocess.Popen([str(binary), 'mcp', '--headless', '--compact'], stdin=subprocess.PIPE,
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding='utf-8', bufsize=1,
@@ -476,7 +481,7 @@ def probe_region(binary, source, descriptor_contract, vectorscope_contract=False
     try:
         initialized = request('initialize', {'protocolVersion':'2025-06-18','capabilities':{},
             'clientInfo':{'name':'genzoroom-region-probe','version':'1'}})
-        if initialized['serverInfo'].get('version') != '0.20.0':
+        if initialized['serverInfo'].get('version') != expected_version:
             raise ValueError('Region Native version mismatch')
         process.stdin.write(json.dumps({'jsonrpc':'2.0','method':'notifications/initialized'}) + '\n')
         process.stdin.flush()
@@ -508,6 +513,8 @@ def probe_region(binary, source, descriptor_contract, vectorscope_contract=False
             if [item.get('type') for item in result.get('content', [])] != ['image', 'text']:
                 raise ValueError('Region response content contract mismatch')
             metadata = json.loads(next(item['text'] for item in result['content'] if item['type']=='text'))
+            if result.get('structuredContent') != metadata:
+                raise ValueError('binary Region structured metadata mismatch')
             image = next(item for item in result['content'] if item['type']=='image')
             png = base64.b64decode(image['data'], validate=True)
             if image.get('mimeType') != 'image/png' or png[:8] != b'\x89PNG\r\n\x1a\n' \

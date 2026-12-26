@@ -26,7 +26,7 @@ from tests.test_raw_controls import identity, point_color
 from raw_controls import settings_snapshot_for_comparison
 from tests.test_lightcraft_mcp import until
 from tests import test_lightcraft_raw as fake_native
-from tests.test_windows_raw_api import preview_body
+from tests.test_windows_raw_api import assert_whole_preview_transport, expected_scope_data, preview_body
 from windows_local import LocalHost
 
 
@@ -1829,7 +1829,8 @@ def test_history_lifecycle_restores_preview_cursor_across_switch_renewal_and_res
             assert selected["light"]["exposure"] == doc["values"]["light.exposure"] == exposure
             assert stored["revision"] == page["recipeRevision"] == doc["recipeRevision"]
             frame = await http.post(f'/api/raw/documents/{doc["handle"]}/preview', json=preview_body(doc))
-            assert frame.status_code == 200 and frame.content == exposure_png(exposure)
+            assert frame.status_code == 200
+            assert_whole_preview_transport(frame, exposure_png(exposure), expected_scope_data())
             assert frame.headers["x-raw-token"] == doc["documentToken"]
             assert frame.headers["x-raw-revision"] == str(doc["revision"])
 

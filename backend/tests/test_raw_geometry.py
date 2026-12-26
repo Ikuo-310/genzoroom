@@ -77,7 +77,9 @@ def op(kind, **params):
 def test_simple_crop_frame_is_bound_to_verified_request(fault):
     from lightcraft_raw import _validate_simple_crop_png
     result = native.image_result()
-    waveform = result['content'].pop()
+    # Crop Edit carries neither binary scope from an ordinary Whole response.
+    scopes = result['content'][2:]
+    del result['content'][2:]
     meta = json.loads(result['content'][1]['text'])
     meta.update(cropEdit=True, quality='full', kind='after', frame={'geometryId': 'a' * 64, 'nativeWidth': 4000, 'nativeHeight': 3000,
         'aspect': 4 / 3, 'fullWidth': 16, 'fullHeight': 12, 'window': None})
@@ -94,9 +96,9 @@ def test_simple_crop_frame_is_bound_to_verified_request(fault):
         assert (width, height) == (16, 12)
         assert scope_data is None
         assert response['canonicalGeometry'] == expected['canonicalGeometry']
-        result['content'].append(waveform)
-        with pytest.raises(LightCraftError, match='lightcraft_invalid_preview'):
-            _validate_simple_crop_png(result, 1, 1024, expected)
+        for scope in scopes:
+            with pytest.raises(LightCraftError, match='lightcraft_invalid_preview'):
+                _validate_simple_crop_png({**result, 'content': [*result['content'], scope]}, 1, 1024, expected)
 
 
 async def opened(tmp_path, local, monkeypatch, http):

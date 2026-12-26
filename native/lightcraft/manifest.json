@@ -1,7 +1,7 @@
 {
   "patches": [
     {
-      "file": "patches/0001-v0.20.0-whole-frame.patch",
+      "file": "patches/0001-v0.24.0-whole-frame.patch",
       "purpose": "Expose Whole/Region rendering, Histogram/WFM/Vectorscope contracts and headless resident lifecycle",
       "targets": [
         "Cargo.lock",
@@ -21,20 +21,21 @@
         "crates/mcp/src/tools.rs",
         "crates/mcp/src/vectorscope.rs",
         "crates/mcp/src/waveform.rs",
+        "crates/pipeline/src/curve_input.rs",
         "crates/pipeline/src/geometry.rs",
         "crates/pipeline/src/lib.rs",
         "crates/ui-egui/src/render.rs"
       ],
-      "sha256": "bf4f348a545c83d46e3c80daa747aa8b0212479df558490441a3256946d36b4a",
-      "files": 20,
-      "insertions": 1904,
-      "deletions": 45
+      "sha256": "d2c98129d27b55074e14df52e1a64858f4d9197ea830c1618fdca15a8b5f2b7f",
+      "files": 21,
+      "insertions": 1922,
+      "deletions": 35
     }
   ],
-  "commit": "192ff72923c39e6623f2c7ff67ab3a119deb8071",
-  "version": "0.20.0",
+  "commit": "3fce8cc399e982319f362c7d819221fd1b379562",
+  "version": "0.24.0",
   "wholeFrameContract": 1,
-  "developmentTargetDir": "target-p1a-histogram",
+  "developmentTargetDir": "target-genzoroom",
   "cropEditContract": 1,
   "beforeAfterContract": 1,
   "draftContract": 1,

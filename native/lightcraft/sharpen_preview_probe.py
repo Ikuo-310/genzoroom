@@ -25,12 +25,19 @@ def probe(binary):
             try:
                 counter = 0
 
-                def request(method, params):
+                def request(method, params, *, invalid_argument=None):
                     nonlocal counter
                     counter += 1
                     process.stdin.write(json.dumps({'jsonrpc': '2.0', 'id': counter, 'method': method, 'params': params}) + '\n')
                     process.stdin.flush()
                     result = json.loads(process.stdout.readline())
+                    if invalid_argument is not None:
+                        # v0.24 checks helper argument types before dispatching the tool.
+                        error = result.get('error', {})
+                        if result.get('id') != counter or 'result' in result or error.get('code') != -32602 \
+                                or invalid_argument not in error.get('message', ''):
+                            raise ValueError('expected MCP invalid params for sharpening preview')
+                        return
                     if result.get('id') != counter or 'error' in result:
                         raise ValueError(f'MCP error: {result}')
                     return result['result']
@@ -80,7 +87,9 @@ def probe(binary):
                         result = meta(call('render_preview', {**args, 'quality': quality, 'sharpen_preview': mode}), 2)
                         if result.get('kind') != 'after' or result.get('quality') != quality or result.get('sharpenPreview') != mode:
                             raise ValueError('sharpen preview response mismatch')
-                for extra in ({'sharpen_preview': 'invalid'}, {'sharpen_preview': None}, {'sharpen_preview': 1},
+                request('tools/call', {'name': 'render_preview', 'arguments': {**args, 'sharpen_preview': 1}},
+                        invalid_argument='sharpen_preview')
+                for extra in ({'sharpen_preview': 'invalid'}, {'sharpen_preview': None},
                               {'sharpen_preview': 'mask', 'before': True}, {'sharpen_preview': 'mask', 'crop_edit': True},
                               {'sharpen_preview': 'mask', 'point_color_range_index': 0}):
                     if call('render_preview', {**args, **extra}).get('isError') is not True:
