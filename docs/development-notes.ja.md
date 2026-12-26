@@ -1,5 +1,17 @@
 # GenzoRoom 開発ノート
 
+## Windows Desktop LightCraft v0.24.0追随（2026-12-26）
+
+[事前統合調査](research/lightcraft/LIGHTCRAFT_V024_INTEGRATION_RESEARCH.md)（GenzoRoom `5d76051d5c3521da3bb1f92916c51b3cbc56fecd`）に基づき、実装Commit [`24cf3083`](https://github.com/Ikuo-310/genzoroom/commit/24cf30835f97ac35b84f37e8c73fc3c62063446a) でWindows DesktopのLightCraft Headless CLIをv0.20.0からv0.24.0へ更新した。固定upstreamは`3fce8cc399e982319f362c7d819221fd1b379562`。現行の正式managed patch、契約番号、成果物の判定条件は[manifest](../native/lightcraft/manifest.json)を正本とする。旧patchの20ファイル／47 hunkに対し、新patchは21ファイル／54 hunk（+1922／−35行）。旧manifestとpatchは履歴として保持した。
+
+Frame／Geometry、WB候補、Headless Resident退役、新MCP引数検査に対応し、Whole／Region、Before／After、Draft／Full、Crop、Point Color、Sharpen Preview、Histogram／Waveform／Vectorscopeの既存接続契約を維持した。v0.24.0の画像応答では第2 contentのmetadataが`structuredContent`にも含まれるため、Backendで両者を比較し、一致した重複だけを除いて従来の画像検査へ渡す。Region planのstructured応答は保持する。LightCraftの現像アルゴリズムや資源管理はNativeに委譲し、純正スコープへの統合、Previewの最適化、StageCacheの独自制御には着手していない。
+
+WindowsのNative共通現像方針、Recipe／Historyのengine identity照合と旧Recipeの保全・復旧経路、Immich原本の保護、JPEG Export／登録経路を維持した。旧Recipeの一括移行は行わない。Docker版のJPEG現像エンジン、独立DBおよびDockerの契約は変更していない。Windows安定版の一般配布を示すものではない。
+
+移植時の検証では、NativeのMCP関連41件・Engine 1件、実CLIの契約probe、Sharpen CPU／DX12（Radeon RX 580で再確認）、artifact gateと開発resolverが成功した。Backend関連テストは初回1,576成功・7失敗・1 skipで、旧fixtureの修正と再実行により失敗・skip対象を確認した。adapter変更後の関連420件、実EXE接続23件、JPEG・Pixel DNG・Pentax DNGを使用した追加Undo／Redo・再読込3件が成功。Frontend関連17ファイルでは初回840成功・3 timeout、該当3件の個別再実行が成功し、TypeScript／production buildも成功した。実行単位には重複があるため合算していない。詳細な実測ハッシュ、測定条件、再実行内容は[移植・接続検証記録](research/lightcraft/LIGHTCRAFT_V024_PORT_RESULT.md)に記録した。
+
+GitHub上での独立静的レビュー後、同日ユーザーが通常の起動スクリプトでv0.24.0の起動と通常操作を確認し、問題は報告されなかった。これは実機の通常操作確認であり、全機能・条件の網羅的な受入結果ではない。NAS、配布Docker smoke、CJK画像内文字描画、全操作の実機確認およびアプリ全体の総合監査は未実施。旧v0.20.0の実行環境は移植完了時点で保全しており、整理状況は別途確認する。現行の更新手順と責務索引は[更新ガイド](research/lightcraft/UPDATE_GUIDE.md)、恒久的な接続境界は[統合契約](research/lightcraft/LIGHTCRAFT_INTEGRATION_CONTRACT.md)を参照する。
+
 ## 開発環境容量整理とLightCraft checkout復旧（2026-12-08）
 
 GenzoRoom開発ディレクトリの容量を、整理前115,698,198,378 bytesから整理後22,239,335,385 bytesへ削減した。累積削減率は約80.78%。ファイル数は335,654から108,633、フォルダ数は83,408から45,772となった。肥大化の主因は完了済みPhaseのLightCraft Cargoビルド成果物と過去のDesktop配布成果物だった。現行LightCraft／Desktopのビルドキャッシュは維持し、不要な旧checkoutは圧縮アーカイブへ保全してから削除した。
