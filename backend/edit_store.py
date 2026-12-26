@@ -14,7 +14,7 @@ from edit_state import (InvalidEditState, validate_snapshot, has_non_default_rec
 import storage
 from storage import DB_PATH, StorageInitializationError
 
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 SCHEMA = """
 CREATE TABLE asset_edit_states (
@@ -224,8 +224,23 @@ def _create_v9(connection: sqlite3.Connection) -> None:
             (length(import_defaults_fingerprint) = 64 AND import_defaults_fingerprint NOT GLOB '*[^0-9a-f]*'))""")
 
 
+def _create_v10(connection: sqlite3.Connection) -> None:
+    connection.execute("""CREATE TABLE native_export_uploads (
+        queue_id INTEGER PRIMARY KEY REFERENCES export_queue(id) ON DELETE CASCADE,
+        run_id TEXT NOT NULL, position INTEGER NOT NULL,
+        source_hash TEXT, output_hash TEXT, output_size INTEGER, stack_json TEXT, output_id TEXT,
+        FOREIGN KEY (run_id, position) REFERENCES export_run_items(run_id, position)
+    )""")
+    # Older registration failures cannot prove whether Immich accepted the upload.
+    connection.execute("""INSERT OR IGNORE INTO native_export_uploads(queue_id, run_id, position)
+        SELECT i.queue_id, i.run_id, i.position FROM export_run_items i
+        JOIN export_queue q ON q.id=i.queue_id
+        WHERE i.processing_version='raw-lightcraft-v1' AND
+            (i.status='registering' OR i.error_code IN ('registration_failed','invalid_registration_result'))""")
+
+
 MIGRATIONS = {0: _create_v1, 1: _create_v2, 2: _create_v3, 3: _create_v4, 4: _create_v5,
-              5: _create_v6, 6: _create_v7, 7: _create_v8, 8: _create_v9}
+              5: _create_v6, 6: _create_v7, 7: _create_v8, 8: _create_v9, 9: _create_v10}
 
 
 def _queue_log(event: str, *, level: str = "info", **context) -> None:
@@ -451,7 +466,8 @@ def put_edit_state_with_recipe_change(
 
 def _queue_items(connection: sqlite3.Connection) -> list[dict]:
     items = []
-    for row in connection.execute("SELECT asset_id, status, queued_at, updated_at FROM export_queue ORDER BY id"):
+    for row in connection.execute("""SELECT q.*, u.queue_id, u.output_id FROM export_queue q
+            LEFT JOIN native_export_uploads u ON q.id=u.queue_id ORDER BY q.id"""):
         try:
             asset_id = str(UUID(row["asset_id"]))
             if asset_id != row["asset_id"] or row["status"] not in QUEUE_STATUSES:
@@ -464,6 +480,8 @@ def _queue_items(connection: sqlite3.Connection) -> list[dict]:
                     raise ValueError()
             items.append({"assetId": asset_id, "status": row["status"],
                           "queuedAt": row["queued_at"], "updatedAt": row["updated_at"]})
+            if row["queue_id"] is not None:
+                items[-1]["nativeUpload"] = "known" if row["output_id"] else "unknown"
         except (ValueError, TypeError, AttributeError, KeyError, IndexError) as error:
             raise StoreUnavailable() from error
     return items

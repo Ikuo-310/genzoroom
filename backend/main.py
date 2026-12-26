@@ -516,6 +516,7 @@ class ExportQueueItemResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
     assetId: UUID
     status: Literal['queued', 'waiting', 'encoding', 'registering', 'failed']
+    nativeUpload: Literal["known", "unknown"] | None = None
     queuedAt: str
     updatedAt: str
 
@@ -525,7 +526,7 @@ class ExportQueueResponse(BaseModel):
     items: list[ExportQueueItemResponse]
 
 
-@app.post("/export/queue/retry", response_model=ExportQueueResponse)
+@app.post("/export/queue/retry", response_model=ExportQueueResponse, response_model_exclude_none=True)
 def retry_export_queue(payload: ExportQueueRequest):
     try:
         return {"items": retry_export_assets(payload.assetIds)}

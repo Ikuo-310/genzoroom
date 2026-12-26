@@ -66,7 +66,8 @@ database = Path("/genzoroom/profiles") / profile / "data/genzoroom.db"
 assert database.is_file()
 assert ThumbnailCache().root == Path("/genzoroom/profiles") / profile / "cache/thumbnails"
 with sqlite3.connect(f"file:{database}?mode=rw", uri=True) as connection:
-    assert connection.execute("PRAGMA user_version").fetchone()[0] == 9
+    assert connection.execute("PRAGMA user_version").fetchone()[0] == 10
+    connection.execute("SELECT queue_id, run_id, position, source_hash, output_hash, output_size, stack_json, output_id FROM native_export_uploads LIMIT 0")
     connection.execute("SELECT export_timestamp FROM export_run_items LIMIT 0")
     connection.execute("SELECT develop_settings_json, recipe_revision, last_save_id, import_defaults_fingerprint FROM asset_raw_recipes LIMIT 0")
     connection.execute("SELECT save_id, request_hash FROM raw_recipe_saves LIMIT 0")

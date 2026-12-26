@@ -13,6 +13,14 @@ function mockBody(body: unknown) {
 }
 afterEach(() => vi.unstubAllGlobals());
 
+it('preserves only recognized Native upload states', async () => {
+  const pending = { ...item, nativeUpload: 'unknown' };
+  mockBody({ items: [pending] });
+  expect(await listExportQueue(signal())).toEqual([pending]);
+  mockBody({ items: [{ ...item, nativeUpload: 'invalid' }] });
+  await expect(listExportQueue(signal())).rejects.toMatchObject({ kind: 'invalid_response' });
+});
+
 it.each([
   [new ExportQueueApiError('network'), true],
   [new ExportQueueApiError('invalid_response', 200), true],

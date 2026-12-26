@@ -201,15 +201,20 @@ def create_export_run(asset_ids: list[UUID], *, worker_id: UUID | None = None) -
                                    (str(run_id), str(worker_id) if worker_id else None, now, now))
                 # Targets, frozen recipes and waiting locks become visible at one commit.
                 for position, (queue, saved, state) in enumerate(snapshots):
-                    # JPEG retry identity is unchanged; RAW regeneration intentionally may differ.
-                    previous = None if state["processingVersion"] == RAW_EXPORT_PROCESSING_VERSION else connection.execute("""SELECT item.export_timestamp FROM export_run_items AS item
-                        JOIN export_runs AS run ON run.run_id=item.run_id
-                        WHERE item.queue_id=? AND item.asset_id=? AND item.frozen_revision=?
-                            AND item.recipe_version=? AND item.processing_version=? AND item.frozen_recipe_json=?
-                            AND item.status='failed' AND item.error_code='registration_failed'
-                        ORDER BY run.created_at DESC LIMIT 1""",
-                        (queue["id"], queue["asset_id"], saved["revision"], state["recipeVersion"],
-                         state["processingVersion"], _json(state["currentRecipe"]))).fetchone()
+                    # A Native receipt pins the original attempt even across multiple failed retries.
+                    if state["processingVersion"] == RAW_EXPORT_PROCESSING_VERSION:
+                        previous = connection.execute("""SELECT i.export_timestamp FROM native_export_uploads u
+                            JOIN export_run_items i USING(run_id, position) WHERE u.queue_id=?""",
+                            (queue["id"],)).fetchone()
+                    else:
+                        previous = connection.execute("""SELECT item.export_timestamp FROM export_run_items AS item
+                            JOIN export_runs AS run ON run.run_id=item.run_id
+                            WHERE item.queue_id=? AND item.asset_id=? AND item.frozen_revision=?
+                                AND item.recipe_version=? AND item.processing_version=? AND item.frozen_recipe_json=?
+                                AND item.status='failed' AND item.error_code='registration_failed'
+                            ORDER BY run.created_at DESC LIMIT 1""",
+                            (queue["id"], queue["asset_id"], saved["revision"], state["recipeVersion"],
+                             state["processingVersion"], _json(state["currentRecipe"]))).fetchone()
                     export_timestamp = _timestamp(previous["export_timestamp"]) if previous else now
                     inserted = connection.execute("""INSERT INTO export_run_items
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'waiting', NULL, NULL, ?, ?)""",
@@ -260,6 +265,54 @@ def _owned_item(connection, run_id, asset_id, worker_id, expected):
     if any(previous.status in ACTIVE_ITEM_STATUSES for previous in run.items[:item.position]):
         raise RuntimeRejected("item_out_of_order")
     return item
+
+
+@dataclass(frozen=True)
+class NativeUpload:
+    output_id: UUID
+    source_hash: str
+    output_hash: str
+    output_size: int
+    stack_json: str
+
+
+def pending_native_upload(item: ExportRunItem) -> NativeUpload | None:
+    with _connection() as connection:
+        row = connection.execute("""SELECT u.*, i.queue_id original_queue, i.asset_id, i.frozen_revision,
+            i.recipe_version, i.processing_version, i.frozen_recipe_json, i.export_timestamp
+            FROM native_export_uploads u LEFT JOIN export_run_items i USING(run_id, position)
+            WHERE u.queue_id=?""", (item.queue_id,)).fetchone()
+    if row is None:
+        return None
+    if not row["output_id"] or row["original_queue"] != item.queue_id or row["asset_id"] != str(item.asset_id) \
+            or row["frozen_revision"] != item.frozen_revision or row["recipe_version"] != item.recipe_version \
+            or row["processing_version"] != item.processing_version or row["export_timestamp"] != item.export_timestamp \
+            or row["frozen_recipe_json"] != _json(item.recipe):
+        raise ValueError("native_upload_unconfirmed")
+    return NativeUpload(UUID(row["output_id"]), row["source_hash"], row["output_hash"],
+                        row["output_size"], row["stack_json"])
+
+
+def begin_native_upload(context, output_hash, output_size, stack_json):
+    # Commit uncertainty before POST. A crash in either direction must never allow another upload.
+    with _connection() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        item = _owned_item(connection, context.run_id, context.asset_id, context.worker_id, "registering")
+        connection.execute("""INSERT INTO native_export_uploads
+            (queue_id, run_id, position, source_hash, output_hash, output_size, stack_json)
+            VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            (item.queue_id, str(context.run_id), item.position, context.source_hash, output_hash, output_size, stack_json))
+        connection.commit()
+
+
+def confirm_native_upload(context, output):
+    with _connection() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        item = _owned_item(connection, context.run_id, context.asset_id, context.worker_id, "registering")
+        _write(connection, """UPDATE native_export_uploads SET output_id=?
+            WHERE queue_id=? AND run_id=? AND position=? AND output_id IS NULL""",
+            (str(output), item.queue_id, str(context.run_id), item.position))
+        connection.commit()
 
 
 def _change_item(run_id, asset_id, worker_id, expected, target, *, error_code=None, registered_asset_id=None):

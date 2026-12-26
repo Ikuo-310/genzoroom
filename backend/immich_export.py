@@ -2,6 +2,8 @@
 
 from collections.abc import Mapping
 from datetime import datetime
+from hashlib import sha256
+import json
 from uuid import UUID
 
 import httpx
@@ -9,7 +11,10 @@ import httpx
 from immich_tags import assign_genzoroom_tag
 from export_artifact import filename_family
 from export_runtime import RegistrationResult
-from export_runtime_store import runtime_log
+from raw_recipe_store import RAW_EXPORT_PROCESSING_VERSION
+from starlette.concurrency import run_in_threadpool
+from connection_identity import identify
+from export_runtime_store import begin_native_upload, confirm_native_upload, runtime_log
 from immich import (IMMICH_TIMEOUT, ImmichAlbumError, add_asset_to_album, get_asset_album_ids, remove_asset_from_album,
                     _require_configuration, _immich_request, _get_asset_stacks, _parse_stack_snapshot)
 
@@ -86,6 +91,33 @@ class ImmichFamilyFilenameProvider:
         raise ValueError("family_page_limit")
 
 
+async def _verify_existing_output(client, url, key, transport, headers, source_id, pending):
+    _, owner = await identify(url, key, transport=transport)
+    for asset in (source_id, pending.output_id):
+        response = await _immich_request(client, "GET", url, f"/assets/{asset}", headers=headers)
+        detail = response.json()
+        if response.status_code != 200 or detail.get("id") != str(asset) or detail.get("ownerId") != owner \
+                or detail.get("isTrashed") is not False or detail.get("type") != "IMAGE":
+            raise ValueError("registration_conflict")
+
+    # Asset IDs survive file replacement. Verify exactly the JPEG that crossed the upload boundary.
+    response = await _immich_request(client, "GET", url, f"/assets/{pending.output_id}/original",
+                                     headers=headers, stream=True)
+    digest, size = sha256(), 0
+    try:
+        if response.status_code != 200:
+            raise ValueError("output_unavailable")
+        async for chunk in response.aiter_bytes():
+            size += len(chunk)
+            if size > pending.output_size:
+                raise ValueError("output_changed")
+            digest.update(chunk)
+        if size != pending.output_size or digest.hexdigest() != pending.output_hash:
+            raise ValueError("output_changed")
+    finally:
+        await response.aclose()
+
+
 class ImmichExportRegistrar:
     def __init__(self, url, api_key, *, transport=None):
         self._url, self._key, self._transport = url, api_key, transport
@@ -136,19 +168,37 @@ class ImmichExportRegistrar:
                             album_ids.append(album_id)
                 context_diagnostics.pop("memberAssetId", None)
                 phase = "upload"
-                response = await _immich_request(client, "POST", url, "/assets", expected_status=(200, 201),
-                    headers=headers, timeout=UPLOAD_TIMEOUT,
-                    data={"filename": artifact.filename, "fileCreatedAt": _date(source.date),
-                          "fileModifiedAt": _date(context.export_timestamp),
-                          "isFavorite": source.is_favorite},
-                    files={"assetData": (artifact.filename, artifact.jpeg, "image/jpeg")})
-                body = response.json()
-                if not isinstance(body, Mapping) or set(body) != {"status", "id"} \
-                        or (response.status_code, body["status"]) not in ((201, "created"), (200, "duplicate")):
-                    raise ValueError("invalid_upload_response")
-                output = _uuid(body["id"])
-                if output == source.id:
-                    raise ValueError("registration_conflict")
+                stack = source_stack_context or {}
+                stack_json = json.dumps([stack.get("id"), stack.get("primaryAssetId"), sorted(map(str, source_member_ids))])
+                if context.pending:
+                    output = context.pending.output_id
+                    # A lost Stack reply can leave the exact intended COVER and member set in place.
+                    _, _, previous = json.loads(context.pending.stack_json)
+                    completed = (stack.get("primaryAssetId") == str(output)
+                                 and set(map(str, source_member_ids)) == set(previous) | {str(output)})
+                    if output == source.id or (stack_json != context.pending.stack_json and not completed):
+                        raise ValueError("registration_conflict")
+                    await _verify_existing_output(client, url, key, self._transport, headers, source.id, context.pending)
+                    body = {"status": "resumed"}
+                else:
+                    data = {"filename": artifact.filename, "fileCreatedAt": _date(source.date),
+                            "fileModifiedAt": _date(context.export_timestamp), "isFavorite": source.is_favorite}
+                    if context.processing_version == RAW_EXPORT_PROCESSING_VERSION:
+                        await run_in_threadpool(begin_native_upload, context, sha256(artifact.jpeg).hexdigest(),
+                                                len(artifact.jpeg), stack_json)
+                    response = await _immich_request(client, "POST", url, "/assets", expected_status=(200, 201),
+                        headers=headers, timeout=UPLOAD_TIMEOUT,
+                        data=data,
+                        files={"assetData": (artifact.filename, artifact.jpeg, "image/jpeg")})
+                    body = response.json()
+                    if not isinstance(body, Mapping) or set(body) != {"status", "id"} \
+                            or (response.status_code, body["status"]) not in ((201, "created"), (200, "duplicate")):
+                        raise ValueError("invalid_upload_response")
+                    output = _uuid(body["id"])
+                    if output == source.id:
+                        raise ValueError("registration_conflict")
+                    if context.processing_version == RAW_EXPORT_PROCESSING_VERSION:
+                        await run_in_threadpool(confirm_native_upload, context, output)
                 context_diagnostics["registeredAssetId"] = str(output)
                 runtime_log("registration.uploadCompleted", **trace, registeredAssetId=str(output), result=body["status"])
 
@@ -181,7 +231,7 @@ class ImmichExportRegistrar:
                     return source_stack, output_stack
 
                 # A duplicate can belong to another Stack. Tag and Album calls cannot lock ownership.
-                if body["status"] == "duplicate":
+                if body["status"] in ("duplicate", "resumed"):
                     phase = "stack_context"
                     await checked_stacks()
                 phase = "tag"

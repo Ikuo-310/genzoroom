@@ -1,5 +1,5 @@
 export type ExportQueueStatus = 'queued' | 'waiting' | 'encoding' | 'registering' | 'failed';
-export type ExportQueueItem = { assetId: string; status: ExportQueueStatus; queuedAt: string; updatedAt: string };
+export type ExportQueueItem = { nativeUpload?: 'known' | 'unknown'; assetId: string; status: ExportQueueStatus; queuedAt: string; updatedAt: string };
 export type ExportQueueApiErrorKind = 'duplicate' | 'not_eligible' | 'locked' | 'unavailable' | 'invalid_request' | 'invalid_response' | 'network' | 'unexpected';
 
 export class ExportQueueApiError extends Error {
@@ -35,13 +35,15 @@ function checkedItems(value: unknown): ExportQueueItem[] {
   if (!isRecord(value) || !hasKeys(value, ['items']) || !Array.isArray(value.items)) throw new ExportQueueApiError('invalid_response');
   const ids = new Set<string>();
   return value.items.map((item: unknown) => {
-    if (!isRecord(item) || !hasKeys(item, ['assetId', 'status', 'queuedAt', 'updatedAt'])
+    if (!isRecord(item) || !(hasKeys(item, ['assetId', 'status', 'queuedAt', 'updatedAt'])
+      || (hasKeys(item, ['assetId', 'status', 'queuedAt', 'updatedAt', 'nativeUpload'])
+        && (item.nativeUpload === 'known' || item.nativeUpload === 'unknown')))
       || typeof item.assetId !== 'string' || !UUID_PATTERN.test(item.assetId)
       || typeof item.status !== 'string' || !STATUSES.includes(item.status)
       || !validTimestamp(item.queuedAt) || !validTimestamp(item.updatedAt)
       || ids.has(item.assetId.toLowerCase())) throw new ExportQueueApiError('invalid_response');
     ids.add(item.assetId.toLowerCase());
-    return { assetId: item.assetId, status: item.status as ExportQueueStatus, queuedAt: item.queuedAt, updatedAt: item.updatedAt };
+    return item as ExportQueueItem;
   });
 }
 

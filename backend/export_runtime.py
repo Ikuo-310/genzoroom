@@ -2,7 +2,8 @@
 
 import asyncio
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from hashlib import sha256
 from datetime import datetime
 from typing import Protocol, Sequence
 from uuid import UUID, uuid4
@@ -12,7 +13,7 @@ from starlette.concurrency import run_in_threadpool
 from edit_store import StoreUnavailable, UnsupportedSchema
 from export_artifact import ExportArtifact, create_export_artifact
 from export_runtime_store import (
-    ExportRunItem, FAILURE_CODES, RuntimeRejected, complete_export_item, create_export_run,
+    NativeUpload, pending_native_upload, ExportRunItem, FAILURE_CODES, RuntimeRejected, complete_export_item, create_export_run,
     fail_export_item, recoverable_export_run, runtime_log, transition_export_item,
     begin_export_item, reclaim_export_run, request_export_stop,
 )
@@ -37,6 +38,9 @@ class RegistrationContext:
     recipe_version: int
     processing_version: str
     export_timestamp: str
+    worker_id: UUID | None = None
+    source_hash: str | None = None
+    pending: NativeUpload | None = None
 
 
 @dataclass(frozen=True)
@@ -45,7 +49,7 @@ class RegistrationResult:
 
 
 class ExportRegistrar(Protocol):
-    async def register(self, source: AssetDetail, artifact: ExportArtifact,
+    async def register(self, source: AssetDetail, artifact: ExportArtifact | None,
                        context: RegistrationContext) -> RegistrationResult: ...
 
 
@@ -241,6 +245,9 @@ class ExportRuntime:
                 await _persist(fail_export_item, run_id, item.asset_id, worker_id, status,
                                "unsupported_processing_version")
                 return
+            phase = "registration"
+            pending = await _persist(pending_native_upload, item) if native_policy else None
+            phase = "source"
             runtime_log("acquisition.started", level="debug", runId=str(run_id), assetId=str(item.asset_id))
             detail = await self._source.detail(item.asset_id)
             native = development_engine() == "lightcraft" and item.kind == "raw"
@@ -265,14 +272,23 @@ class ExportRuntime:
                     original = None
             runtime_log("acquisition.completed", level="debug", runId=str(run_id), assetId=str(item.asset_id),
                         sourceBytes=len(source))
+            if native_policy:
+                digest = sha256(source).hexdigest()
+                if pending and digest != pending.source_hash:
+                    raise ValueError("source_changed")
+                context = replace(context, worker_id=worker_id, source_hash=digest, pending=pending)
             phase = "family"
-            family = await self._family.filenames(detail, context)
+            family = () if pending else await self._family.filenames(detail, context)
             if not isinstance(family, (list, tuple)) or any(type(name) is not str for name in family):
                 raise ValueError("invalid_family_context")
             await _persist(transition_export_item, run_id, item.asset_id, worker_id, "waiting", "encoding")
             status, phase = "encoding", "encoding"
-            runtime_log("encoding.started", level="debug", runId=str(run_id), assetId=str(item.asset_id))
-            if item.kind == "raw":
+            if not pending:
+                runtime_log("encoding.started", level="debug", runId=str(run_id), assetId=str(item.asset_id))
+            if pending:
+                source.clear()
+                runtime_log("registration.resuming", runId=str(run_id), assetId=str(item.asset_id))
+            elif item.kind == "raw":
                 request = RawExportInput(bytes(source), detail.filename, tuple(family), item.recipe["settings"],
                     datetime.fromisoformat(item.export_timestamp.replace("Z", "+00:00")),
                     expected_content_hash=item.recipe["sourceContentHash"])
@@ -281,7 +297,8 @@ class ExportRuntime:
                 request = None
             else:
                 artifact = await run_in_threadpool(_artifact, source, detail.filename, family, item.recipe, item.export_timestamp)
-            runtime_log("encoding.completed", runId=str(run_id), assetId=str(item.asset_id), artifactBytes=len(artifact.jpeg))
+            if artifact is not None:
+                runtime_log("encoding.completed", runId=str(run_id), assetId=str(item.asset_id), artifactBytes=len(artifact.jpeg))
             await _persist(transition_export_item, run_id, item.asset_id, worker_id, "encoding", "registering")
             status, phase = "registering", "registration"
             runtime_log("registration.boundaryReached", runId=str(run_id), assetId=str(item.asset_id))
@@ -302,7 +319,6 @@ class ExportRuntime:
                 code = "source_too_large"
             if isinstance(error, RawExportError) and error.code == "raw_export_source_mismatch":
                 code = "source_kind_mismatch"
-            # Retry snapshots current edits; only JPEG registration failures retain checksum identity.
             await _persist(fail_export_item, run_id, item.asset_id, worker_id, status, code)
         finally:
             source.clear()

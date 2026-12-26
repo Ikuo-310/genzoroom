@@ -662,3 +662,111 @@ def test_upgrade_preserves_old_recipe_history_and_requires_explicit_retry(db, mo
     assert retry.items[0].recipe['engineVersion'] == identity()['engineVersion']
     assert retry.items[0].recipe['settings']['light']['exposure'] == 1.5
     assert get_export_run(run.run_id).items[0].recipe == run.items[0].recipe
+
+@pytest.mark.parametrize("failure", ["upload", "tags", "album", "stack", "stack_reply", "restart_upload",
+                                     "restart_tags", "owner", "foreign", "bytes", "source", "edited", "legacy",
+                                     "duplicate", "changed_stack", "trashed"])
+def test_native_upload_receipt_retry_and_recovery(db, failure):
+    import httpx
+    from immich_export import ImmichExportRegistrar
+    from tests.test_immich_export import Remote, OUT, DATE, stack
+
+    save_raw()
+    enqueue_export_assets([A])
+    owner, album = str(uuid4()), uuid4()
+    remote = Remote()
+    if failure == "duplicate":
+        remote.outputs[b"\x01"] = ("existing.jpg", OUT)
+        remote.stacks = [stack([A, OUT], A)]
+    remote.source_albums = [album]
+    remote.album_members[album] = {A}
+    first = True
+    generated = []
+    writes = []
+
+    class NativeSource(MixedSource):
+        async def detail(self, asset_id):
+            return (await super().detail(asset_id)).model_copy(update={"date": DATE})
+
+    source = NativeSource()
+
+    async def artifact(request):
+        generated.append(request)
+        return ExportArtifact("IMG-Genzo04.jpg", bytes([len(generated)]))
+
+    async def handle(request):
+        path = request.url.path.removeprefix("/api")
+        if request.method != "GET":
+            writes.append(path)
+        if path == "/users/me":
+            return httpx.Response(200, json={"id": owner})
+        if path == f"/assets/{OUT}/original":
+            return httpx.Response(200, content=b"x" if failure == "bytes" else b"\x01")
+        if path in (f"/assets/{A}", f"/assets/{OUT}"):
+            return httpx.Response(200, json={**(await remote.handle(request)).json(), "isTrashed": failure == "trashed",
+                "ownerId": str(uuid4()) if failure == "owner" and path.endswith(str(OUT)) else owner})
+        if first and path == "/tags" and failure == "restart_tags":
+            raise asyncio.CancelledError()
+        response = await remote.handle(request)
+        if first and request.method == "POST":
+            if path == "/assets" and failure == "restart_upload":
+                raise asyncio.CancelledError()
+            if (path, failure) in (("/assets", "upload"), ("/stacks", "stack_reply")):
+                raise httpx.ReadTimeout("response lost")
+        return response
+
+    async def run(recover=False):
+        registrar = ImmichExportRegistrar("http://immich/api", "private-key", transport=httpx.MockTransport(handle))
+        runtime = ExportRuntime(source=source, family=Family(), registrar=registrar, raw_artifact=artifact)
+        run_id = await runtime.recover() if recover else await runtime.start([A])
+        if first and failure.startswith("restart"):
+            with pytest.raises(asyncio.CancelledError):
+                await runtime.wait()
+        else:
+            await runtime.wait()
+        return get_export_run(run_id).items[0]
+
+    remote.failure = {"album": f"/albums/{album}/assets", "stack": "/stacks", "stack_reply": None}.get(failure, "/tags")
+    original = asyncio.run(run())
+    assert original.status == ("registering" if failure.startswith("restart") else "failed")
+    assert len(remote.uploads) == len(generated) == 1
+    first = False
+    writes.clear()
+    remote.failure = None
+    if failure == "legacy":
+        # Recreate a v9 database without any upload identity.
+        with edit_store._connection() as connection:
+            connection.execute("DROP TABLE native_export_uploads")
+            connection.execute("PRAGMA user_version=9")
+    if failure == "changed_stack":
+        remote.stacks = [stack([A, B], A)]
+    if failure == "foreign":
+        remote.stacks = [stack([B, OUT], B)]
+    if failure == "edited":
+        save_raw(exposure=1.8, revision=1)
+    if failure == "source":
+        source.invalid = A
+    unknown = failure in ("upload", "restart_upload", "legacy")
+    assert list_export_queue()[0]["nativeUpload"] == ("unknown" if unknown else "known")
+    restart = failure.startswith("restart")
+    if not restart:
+        retry_export_assets([A])
+    result = asyncio.run(run(restart))
+    assert result.export_timestamp == original.export_timestamp
+    assert len(remote.uploads) == len(generated) == 1
+    if unknown or failure == "edited":
+        assert source.started == [A]
+    if unknown or failure in ("owner", "foreign", "bytes", "source", "edited", "changed_stack", "trashed"):
+        assert result.status == "failed" and not writes
+        assert remote.album_members[album] == {A} and not remote.tags
+        if failure in ("upload", "edited"):
+            edit_store.dequeue_export_asset(A)
+            # The shared Album mock only accepts the first output ID.
+            remote.source_albums = []
+            enqueue_export_assets([A])
+            assert asyncio.run(run()).status == "succeeded"
+            assert len(remote.uploads) == len(generated) == 2
+    else:
+        assert result.registered_asset_id == OUT and not list_export_queue()
+        assert remote.tags == {OUT} and remote.album_members[album] == {OUT}
+        assert remote.stacks[0]["primaryAssetId"] == str(OUT)

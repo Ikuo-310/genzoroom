@@ -171,7 +171,7 @@ def validate_existing_database(database_path: Path | None = None) -> None:
         version = connection.execute("PRAGMA user_version").fetchone()[0]
         if version <= 0:
             raise StorageInitializationError("storage_database_uninitialized")
-        if version > 9:
+        if version > 10:
             raise StorageInitializationError("unsupported_db_schema")
         required = {
             0: {},
@@ -219,6 +219,9 @@ def validate_existing_database(database_path: Path | None = None) -> None:
                                              "result_hash", "step_id", "recipe_revision", "updated_at")
         if version >= 9:
             required["asset_raw_recipes"] += ("import_defaults_fingerprint",)
+        if version >= 10:
+            required["native_export_uploads"] = ("queue_id", "run_id", "position", "source_hash",
+                                                 "output_hash", "output_size", "stack_json", "output_id")
         for table, columns in required.items():
             # SQLite can interpret missing double-quoted identifiers as string literals.
             projection = ", ".join(f'[{column}]' for column in columns)

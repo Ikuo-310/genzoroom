@@ -28,6 +28,8 @@ export function ExportRetryPriorityNotice({ management }: { management: ExportMa
 export function ExportManagementToolbar({ management }: { management: ExportManagementState }) {
   const { t } = useTranslation();
   const shortcut = useShortcutDisplay();
+  const uploadWarning = management.queue.items.some(item => item.nativeUpload && management.confirmation?.kind !== 'stop'
+    && management.confirmation?.assetIds.includes(item.assetId));
   const noSelection = !management.selectedIds.length;
   const busy = management.removing || management.undoing || !!management.confirmation;
   return <><div className="home-toolbar export-toolbar">
@@ -57,7 +59,7 @@ export function ExportManagementToolbar({ management }: { management: ExportMana
       : management.confirmation.kind === 'retry' ? 'exportManagement.retryExport' : 'exportManagement.cancel')}
     body={management.confirmation.kind === 'stop' ? t('exportManagement.cancelExplanation')
       : t(management.confirmation.kind === 'retry' ? 'exportManagement.retryConfirmation' : 'exportManagement.startConfirmation',
-        { count: management.confirmation.assetIds.length })} />}</>;
+        { count: management.confirmation.assetIds.length }) + (uploadWarning ? ' ' + t('exportManagement.uploadWarning') : '')} />}</>;
 }
 
 function ExportQueueCard({ entry: { item, asset }, management, onPreviewRequest, onDeferSelectionClick,
@@ -109,7 +111,9 @@ function ExportQueueCard({ entry: { item, asset }, management, onPreviewRequest,
       <ThumbnailImage rendition="rendered-thumbnail" assetId={asset.id} surface="export" mode="rendered" alt="" loading="lazy" />
       <FormatBadge format={asset.format} isRaw={asset.is_raw} />
       {item.status !== 'queued' ? <span className={`export-status-bar export-status-${stopPending ? 'stop' : item.status}`}
-        role="status">{t(`exportManagement.${stopPending ? 'stopping' : item.status}`)}</span>
+        role="status">{item.status === 'failed' && item.nativeUpload
+          ? t(item.nativeUpload === 'known' ? 'exportManagement.uploadKnown' : 'exportManagement.uploadUnknown')
+          : t(`exportManagement.${stopPending ? 'stopping' : item.status}`)}</span>
         : armed && management.showArmedBadges && <span className="export-status-bar export-status-armed">{t('exportManagement.armed')}</span>}
     </div>
     <div className="photo-info"><p><FilenameDisplay filename={asset.filename} /></p>

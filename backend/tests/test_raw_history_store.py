@@ -45,7 +45,7 @@ def dump(db):
     return {table: rows(db, table) for table in TABLES}
 
 
-@pytest.mark.parametrize("version", range(1, 9))
+@pytest.mark.parametrize("version", range(1, edit_store.SCHEMA_VERSION))
 def test_migration_preserves_all_existing_rows_and_columns(db, version):
     before = old_database(db, version)
     if version == 7:
@@ -69,7 +69,7 @@ def test_migration_preserves_all_existing_rows_and_columns(db, version):
     edit_store.initialize_database()
     storage.validate_existing_database(db)
     with closing(sqlite3.connect(db)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == edit_store.SCHEMA_VERSION
         for table, (columns, previous) in before.items():
             assert connection.execute(f"SELECT {','.join(columns)} FROM {table}").fetchall() == previous
         assert not connection.execute("PRAGMA foreign_key_check").fetchall()
@@ -93,7 +93,7 @@ def test_v9_migration_preserves_legacy_raw_recipe_and_leaves_fingerprint_unknown
     storage.validate_existing_database(db)
     edit_store.initialize_database()
     with closing(sqlite3.connect(db)) as connection:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == edit_store.SCHEMA_VERSION
         assert connection.execute(f"SELECT {','.join(old_columns)} FROM asset_raw_recipes").fetchone() == old_row
         assert connection.execute("SELECT import_defaults_fingerprint FROM asset_raw_recipes").fetchone() == (None,)
 

@@ -98,6 +98,9 @@
 
 `backend/export_runtime_store.py:205–217,417–425,434–468`、`export_runtime.py:270–301`、`immich_export.py:138–169`。Upload が成立して応答喪失、Tag／Album 失敗等で登録完了を確定できない場合、明示 Retry は新たな凍結と生成を行う。JPEG の同じ Queue・revision・設定等に対する登録失敗時刻の再利用を Native には適用しない。bytes が変われば以前の出力と重複判定されず、Album や Stack に複数出力が残り得る。architecture 71 行で既知。凍結時刻を保持する再起動復旧とも区別する。`tests/test_immich_export.py:331` の JPEG 収束例を Native に外挿できない（`tests/test_raw_export_runtime.py:271,551`）。ユーザーに既登録の可能性を示し、既知の出力 ID がある場合の再開条件を先に整理する。実サーバーでの頻度は未確認。
 
+- **第4段階・B-4 修正済み・独立レビュー待ち**　SQLite v10でNative Upload直前にQueue・凍結item・原本と出力のハッシュ・出力サイズ・元Stack構成を記録し、応答検証後に出力IDを確定する。ID不明（旧DBの登録中・登録失敗も含む）はRetry／再起動でも取得・生成・送信を止める。ID既知なら同じQueue・凍結内容・時刻、両Assetの内容、所有者、Trash状態、元Stackまたは意図した完了構成を確認し、登録だけを再開。A-1とB-2の検査を維持する。
+- **検証と制約**　隔離DBとMockTransportで16件。応答喪失、Tag／Album／Stack失敗、Stack成功後の応答喪失、再起動、既存出力、明示Retry、編集変更、再投入、旧DBを含む。同一試行は生成・Upload各1回、競合時の再開書込み0件。送信直前の停止でも不明扱いになる。外部API間の後発競合・部分成功は残り、厳密な一回性は保証しない。削除・巻戻しは行わない。Immichを確認してからQueueを外し再追加する新規出力は重複し得るため日英UIで警告する。
+
 ### B の効率
 
 | 静的に追える処理 | 影響と検討順 |
@@ -226,13 +229,13 @@
 | B-1 | High | 修正・独立レビューPASS | 承認済み仕様変更。RAWも明示予約と確認で通常Trashへ移動。COVER・元所属・解除検査とAlbum保持を確認 |
 | B-2 | High | 修正・独立レビューPASS | 既知の重複先所有競合をTag／Album書込み前に拒否、後発競合はStack書込み直前にも照合 |
 | B-3 | High | 修正・独立レビューPASS | 既知の解放依存不成立を先行Album書込み前に拒否、依存元・先への伝播と独立操作の継続 |
-| B-4 | Medium | 調査途中・実装未確定 | Nativeの不確定登録後の明示Retryで生じ得る重複（既知R-01） |
+| B-4 | Medium | 修正済み・独立レビュー待ち | R-01。応答不明は再送停止、既知IDは照合後に登録のみ再開。模擬通信16件合格 |
 | C-1 | High | 修正・独立レビューPASS | 診断ごとに新規プロフィール。同一接続先でも通常runの復旧・登録0件を確認 |
 | C-2 | High | 修正・独立静的レビューPASS（開発版NASで許可・拒否確認） | 両Docker版で接続元CIDR必須。nginxの許可・403を確認。開発版NASの許可・拒否を確認。配布版・他の接続経路は別途確認 |
 | C-3 | Medium | 修正・独立レビューPASS | プロフィール変更後の旧タブからの保存を防止 |
 | C-4 | Medium | 修正・独立レビューPASS | 終了・再起動でのサムネイル更新予約消失と古い公開画像の残留を防止 |
 
-初回 Critical 0／High 6／Medium 3／Low 0。独立静的レビュー完了はHigh 6件（C-2の開発版NAS確認済み、配布版の確認は未実施）、Mediumは独立レビュー完了2件、B-4のみ未確定。**総合判定はFAILのまま**とし、全対応後に残存リスクと必要な受入条件を再評価する。
+初回 Critical 0／High 6／Medium 3／Low 0。独立静的レビュー完了はHigh 6件（C-2の開発版NAS確認済み、配布版の確認は未実施）、Mediumは独立レビュー完了2件、B-4は修正済み・独立レビュー待ち。**総合判定はFAILのまま**とし、全対応後に残存リスクと必要な受入条件を再評価する。
 
 ### 第1段階：B-2・B-3修正と独立レビュー
 
@@ -280,6 +283,6 @@ WSLの一時領域で非root nginx 1.30.9を使用。起動スクリプトの出
 
 ### 後続工程の進め方
 
-次は未確定のB-4を継続する。工程の順序・実装範囲は各着手前にユーザーと確認する。データ保全の指摘解消を優先し、Preview等の性能最適化は別工程とする。
+B-4は `11783cb` から再開し修正済み・独立レビュー待ち。関連Backend 571件（Export 305件、旧版移行1件、Storage・Recipe・History 265件）、Frontend 122件、型チェック、ビルド合格。旧版移行fixtureはv10の表を除外するよう修正。配布Smoke内のSQLは隔離DBで個別実行し合格。Docker全体、実機、実Immichは未検証。次はDotの独立レビューを待つ。工程の順序・実装範囲は各着手前にユーザーと確認する。データ保全の指摘解消を優先し、Preview等の性能最適化は別工程とする。
 
 Immich v4.0.0の上流ソースもDotが追加静的照合した。[RAW分類一覧](https://github.com/immich-app/immich/blob/v4.0.0/server/src/utils/mime-types.ts) のraw mapの拡張子集合はv3.3.3と同じ。Immichの内部分類をそのままGenzoRoomのRAW保護条件とみなさない。また [Stack controller](https://github.com/immich-app/immich/blob/v4.0.0/server/src/controllers/stack.controller.ts) ではPATCHが現行標準、従来のPUTも同じupdate処理へ委譲する互換経路として残り、v5で削除する旨のTODOがある。今回の修正ではPUT→PATCH移行を行わない。v4系の実サーバー全APIの互換性・競合条件は網羅的に検証していない。旧バージョンでの検証結果は履歴として残す。

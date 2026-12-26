@@ -36,6 +36,16 @@ afterEach(() => {
     else Reflect.deleteProperty(HTMLDialogElement.prototype, key);
   }
 });
+it.each(['known', 'unknown'] as const)('warns about a %s Native upload before retry', async nativeUpload => {
+  queue.items = [{ ...item('failed-b', 'failed'), nativeUpload }];
+  queue.retry = vi.fn();
+  await render();
+  expect(host.textContent).toContain(nativeUpload === 'known' ? 'output ID saved' : 'upload uncertain');
+  await click('.immich-action-button');
+  expect(host.querySelector('dialog p')?.textContent).toContain('A new export may create a duplicate');
+  expect(queue.retry).not.toHaveBeenCalled();
+});
+
 it('starts mixed RAW/JPEG armed IDs in Queue order, independently of selection, after confirmation', async () => {
   await render(); expect(host.querySelector<HTMLButtonElement>('.immich-action-button')!.disabled).toBe(true);
   await act(async () => current.selectAll()); await click('.export-arm-toggle');
