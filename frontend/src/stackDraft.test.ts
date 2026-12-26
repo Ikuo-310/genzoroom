@@ -207,10 +207,10 @@ it('ignores invalid unmatched photo drops without replacing the current Undo sna
   expect(reduce(duplicate, { type: 'createFromUnmatchedDrop', draggedAssetId: 'x', targetAssetId: 'y' })).toBe(duplicate);
 });
 
-it('reserves only non-COVER non-RAW members, supports cancellation and Undo',()=>{
+it('reserves only non-COVER original members including RAW, supports cancellation and Undo',()=>{
  const original:DraftStack={...source.groups[0],origin:'immich',immichStackId:'stack',originalPrimaryAssetId:source.groups[0].coverAssetId,originalMemberIds:['a','b','c']};
  let draft=reduce(emptyStackDraft,{type:'initialize',source:{...source,groups:[original,source.groups[1]]},assets});
- expect(reduce(draft,{type:'trash',groupId:first,assetId:'a'})).toBe(draft);
+ expect(reduce(draft,{type:'trash',groupId:first,assetId:'a'}).groups[0].trashAssetIds).toEqual(['a']);
  expect(reduce(draft,{type:'trash',groupId:first,assetId:draft.groups[0].coverAssetId})).toBe(draft);
  draft=reduce(draft,{type:'trash',groupId:first,assetId:'c'});
  expect(draft.groups[0].trashAssetIds).toEqual(['c']);expect(draft.modified).toBe(true);

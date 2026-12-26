@@ -61,7 +61,7 @@ def run_trash(*, singleton=False, raw=False, original_cover=False, changed=False
             if detail_status is not None and asset_reads >= 2: return httpx.Response(detail_status, json={'error':'PRIVATE RESPONSE BODY'})
             force_stack = corruption == 'detail_stack' and asset_reads >= 2
             if preflight_detail is not None and asset_reads == 1:
-                return httpx.Response(200, json={'id': trash_asset, 'originalFileName': 'photo.jpg', 'isTrashed': False, **preflight_detail})
+                return httpx.Response(200, json={'id': trash_asset, 'originalFileName': 'photo.dng' if raw else 'photo.jpg', 'isTrashed': False, **preflight_detail})
             return httpx.Response(200, json={'id': trash_asset, 'originalFileName': 'photo.dng' if raw else 'photo.jpg', 'isTrashed': False,
                                             'stack': {'id': NEW, 'primaryAssetId': A} if force_stack else {'id': STACK_ID, 'primaryAssetId': A} if any(s['id'] == STACK_ID for s in current) else None})
         body = json.loads(request.content) if request.content else None
@@ -95,16 +95,21 @@ def test_release_replace_then_soft_trash(singleton):
     assert calls[-1] == ('DELETE', '/api/assets', {'ids': [B], 'force': False})
 
 
-@pytest.mark.parametrize('kwargs', [{'raw': True}, {'changed': True}, {'stack_failure': True}, {'create_failure': True}, {'still_stacked': True}])
+@pytest.mark.parametrize('kwargs', [
+    {'raw': True, 'preflight_detail': {'isTrashed': True, 'stack': {'id': STACK_ID, 'primaryAssetId': A}}},
+    {'changed': True}, {'stack_failure': True}, {'create_failure': True}, {'still_stacked': True},
+])
 def test_unsafe_or_failed_update_never_trashes(kwargs):
     results, calls = run_trash(**kwargs)
     assert results[0].trashStatus != 'success'
     assert all(c[1] != '/api/assets' for c in calls)
 
-def test_raw_original_cover_stays_protected_after_cover_change():
-    results, calls = run_trash(original_cover=True, raw=True)
-    assert results[0].status == 'failed' and results[0].errorCode == 'trash_preflight_failed'
-    assert all(path != '/api/assets' and path != f'/api/stacks/{STACK_ID}' for _, path, _ in calls)
+@pytest.mark.parametrize('former_cover,asset', [(True, A), (False, B)])
+def test_explicit_raw_reservation_uses_only_normal_trash(former_cover, asset):
+    results, calls = run_trash(original_cover=former_cover, raw=True)
+    assert results[0].status == results[0].trashStatus == 'success'
+    assert [c for c in calls if c[1] == '/api/assets'] == [
+        ('DELETE', '/api/assets', {'ids': [asset], 'force': False})]
 
 
 @pytest.mark.parametrize(('timeout', 'trash_status', 'expected'), [(False, 400, 'failed'), (False, 500, 'unknown'), (False, 503, 'unknown'), (True, 500, 'unknown')])
@@ -185,7 +190,7 @@ def test_batch_recreates_and_creates_stacks_before_independent_trash_outcomes():
     ]
 
 
-@pytest.mark.parametrize('changes', [{'trashAssetIds': [A]}, {'trashAssetIds': [B, B]}])
+@pytest.mark.parametrize('changes', [{'trashAssetIds': [A]}, {'trashAssetIds': [B, B]}, {'trashAssetIds': [D]}])
 def test_reject_primary_and_invalid_reservation(changes):
     values = op('update', memberIds=[A, C], trashAssetIds=[B], expectedMemberIds=[A, B, C], expectedPrimaryAssetId=A)
     values.update(changes)

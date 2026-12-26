@@ -69,6 +69,7 @@ GenzoRoom uses Immich's regular Trash mechanism when moving assets to Trash. It 
 | `IMMICH_API_KEY` | Dedicated Immich API key for GenzoRoom |
 | `GENZOROOM_PERSIST_ROOT` | Host directory for persistent application data |
 | `GENZOROOM_IMAGE_TAG` | Docker image tag; normally `latest` |
+| `GENZOROOM_ALLOWED_CIDRS` | Required comma-separated source networks for nginx |
 | `GENZOROOM_PORT` | Published host port; defaults to `3190` |
 
 Example:
@@ -76,13 +77,23 @@ Example:
 ```env
 GENZOROOM_IMAGE_TAG=latest
 GENZOROOM_PORT=3190
+# Documentation ranges only. Replace before use.
+GENZOROOM_ALLOWED_CIDRS=192.0.2.0/24,2001:db8::/64
 GENZOROOM_PERSIST_ROOT=/path/to/genzoroom
 
 IMMICH_URL=http://immich-server:2283
 IMMICH_API_KEY=your-immich-api-key
 ```
 
-Adjust `IMMICH_URL` and `GENZOROOM_PERSIST_ROOT` to match your environment.
+## Trusted client networks
+
+Docker serves one Immich account with no application login. Anyone admitted can view photos and perform operations with the configured key. Limit access to trusted devices, including on shared LANs. Use a single host prefix (`/32` for IPv4 or `/128` for IPv6) where possible. Use network addresses with explicit decimal prefix lengths for subnets. Omit spaces in `.env`. Unset or empty values prevent startup. Invalid entries, host bits in a network, IPv4-mapped IPv6 addresses and ranges covering a whole address family (including `0.0.0.0/0` or `::/0`) are rejected. Compose checks presence and the container validates the list at startup.
+
+nginx checks its immediate peer on every route. Docker NAT or a reverse proxy may replace the client address. Forwarding headers do not change access. If multiple clients share that peer, allowing it admits them all. Restrict access at the upstream firewall or proxy before allowing the gateway. For external access, require authentication and TLS at a trusted proxy and block direct access to the published port. Keep internal Docker networks private.
+
+1. Use matching Compose files and an image with CIDR support. Older images may ignore the variable. For development, build the updated frontend once with `docker compose -f docker-compose.yml build frontend`.
+2. After changing `.env`, recreate the service with `docker compose -f compose.release.yml up -d --force-recreate genzoroom` or `docker compose -f docker-compose.yml up -d --force-recreate frontend`. Keep any existing network override in the command. A restart alone does not reload environment variables. Wait for pending exports before recreating the distribution container.
+3. Test `curl -i http://<host>:3190/api/health` and `/` from an allowed device and a blocked device. Expect 200 and 403 respectively when reaching nginx. Compare the peer address in `docker compose -f compose.release.yml logs genzoroom` (development service `frontend`). If both appear under the same address, enforce separation upstream before opening access.
 
 ## Persistent Storage
 

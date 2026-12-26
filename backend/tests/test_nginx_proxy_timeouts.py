@@ -40,7 +40,8 @@ def test_stack_and_general_api_proxy_timeouts_are_unchanged() -> None:
 def test_nginx_variants_leave_private_image_cache_headers_to_backend() -> None:
     for config in (NGINX_CONFIG, RELEASE_NGINX_CONFIG):
         directives = config.lower()
-        assert "proxy_cache " not in directives
+        # SSE explicitly disables caching. No route may select a cache zone.
+        assert all(value.strip() == "off" for value in re.findall(r"\bproxy_cache\s+([^;]+);", directives))
         assert "proxy_hide_header cache-control" not in directives
         assert "add_header cache-control" not in directives
         assert "expires " not in directives

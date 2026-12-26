@@ -68,6 +68,7 @@ GenzoRoomが行うゴミ箱移動は、Immichの通常のゴミ箱機能を使�
 | `IMMICH_API_KEY` | GenzoRoom専用のImmich APIキー |
 | `GENZOROOM_PERSIST_ROOT` | 編集データを保存するホスト側ディレクトリ |
 | `GENZOROOM_IMAGE_TAG` | 使用するDockerイメージのタグ。通常は `latest` |
+| `GENZOROOM_ALLOWED_CIDRS` | 必須。nginxで許可する接続元ネットワークをカンマ区切りで指定 |
 | `GENZOROOM_PORT` | ホスト側の公開ポート。標準は `3190` |
 
 設定例：
@@ -75,13 +76,23 @@ GenzoRoomが行うゴミ箱移動は、Immichの通常のゴミ箱機能を使�
 ```env
 GENZOROOM_IMAGE_TAG=latest
 GENZOROOM_PORT=3190
+# 説明用のアドレスです。実際の接続元に置き換えてください。
+GENZOROOM_ALLOWED_CIDRS=192.0.2.0/24,2001:db8::/64
 GENZOROOM_PERSIST_ROOT=/path/to/genzoroom
 
 IMMICH_URL=http://immich-server:2283
 IMMICH_API_KEY=your-immich-api-key
 ```
 
-`IMMICH_URL` と `GENZOROOM_PERSIST_ROOT` は利用環境に合わせて変更してください。
+## 接続元の制限
+
+Docker版は単一ユーザー向けで、アプリのログイン機能はありません。接続を許可した端末からは、設定したImmich APIキーの権限で写真を閲覧・操作できます。共有LANでも信頼できる端末に絞り、可能ならIPv4は `/32`、IPv6は `/128` で1台ずつ指定してください。サブネットはネットワークアドレスと10進数のプレフィックス長を指定し、`.env` では空白を入れずにカンマで区切ります。未設定・空欄では起動できません。不正な値、ホスト部がゼロでないネットワーク、IPv4射影IPv6アドレス、`0.0.0.0/0` や `::/0` など単独または合算で一方のアドレス体系全体を許可する指定も拒否します。Composeは必須値の有無を、コンテナは起動時に内容を検査します。
+
+nginxは全経路で直接の接続元を判定し、転送ヘッダーは使いません。DockerのNATやリバースプロキシで複数の端末が同じIPに見える場合、そのIPを許可すると全端末が通ります。ゲートウェイを許可する前に上流のファイアウォールやプロキシで制限してください。外部公開時は管理者が信頼できるプロキシで認証とTLSを必須にし、公開ポートへの直接接続を遮断してください。Docker内部ネットワークへの参加も信頼できるサービスに限ります。
+
+1. 対応するComposeとイメージを組み合わせます。旧イメージでは変数が無視される可能性があります。開発版は更新したソースで初回に `docker compose -f docker-compose.yml build frontend` を実行します。
+2. `.env` 変更後は配布版ならExport完了を待って `docker compose -f compose.release.yml up -d --force-recreate genzoroom`、開発版なら `docker compose -f docker-compose.yml up -d --force-recreate frontend` で再作成します。ネットワーク用overrideを使っている場合は同じ指定を併用します。再起動だけでは環境変数は更新されません。
+3. 許可端末と拒否端末から `curl -i http://<ホスト>:3190/api/health` と `/` を確認します。nginxに到達した場合は許可側が200、拒否側が403です。`docker compose -f compose.release.yml logs genzoroom`（開発版は `frontend` のログ）で実際の接続元を照合します。両者が同じIPに見える場合は上流で区別できるまで公開しないでください。
 
 ## 永続化データ
 

@@ -293,6 +293,8 @@ def test_alpha_publish_run_block_has_valid_bash_syntax(bash, tmp_path):
 def test_release_smoke_checks_frontend_backend_and_oci_build_identity():
     smoke = (ROOT / "release/smoke-test.sh").read_text()
     assert "-p 127.0.0.1::3190" in smoke
+    assert 'GENZOROOM_ALLOWED_CIDRS=$gateway/32' in smoke
+    assert 'client.getresponse().status == 403' in smoke
     assert 'docker port "$container" 3190/tcp' in smoke
     assert '"${GENZOROOM_CHANNEL:?Set GENZOROOM_CHANNEL}"' in smoke
     assert '"${GENZOROOM_VERSION:?Set GENZOROOM_VERSION}"' in smoke
@@ -312,6 +314,7 @@ def compose(tmp_path):
 
     def config(files, **overrides):
         env = {**os.environ,
+               "GENZOROOM_ALLOWED_CIDRS": "192.0.2.0/24,2001:db8::/64",
                "GENZOROOM_PERSIST_ROOT": tmp_path.as_posix(), "GENZOROOM_PORT": "",
                "IMMICH_DOCKER_NETWORK": "existing-immich", "IMMICH_URL": "http://immich:2283",
                "IMMICH_API_KEY": "test-key-not-a-real-secret", **overrides}
@@ -346,7 +349,8 @@ def test_distribution_compose_defaults_to_latest_and_allows_release_tag(compose,
     assert service["volumes"][0]["type"] == "bind"
     assert service["volumes"][0]["bind"]["create_host_path"] is False
     assert service["networks"] == {"default": None}
-    assert service["environment"] == {"IMMICH_API_KEY": "test-key-not-a-real-secret",
+    assert service["environment"] == {"GENZOROOM_ALLOWED_CIDRS": "192.0.2.0/24,2001:db8::/64",
+                                       "IMMICH_API_KEY": "test-key-not-a-real-secret",
                                        "IMMICH_URL": "http://immich:2283"}
 
 
@@ -359,6 +363,8 @@ def test_optional_immich_network_override_uses_existing_external_network(compose
 
 
 @pytest.mark.parametrize("variable,files", [
+    ("GENZOROOM_ALLOWED_CIDRS", ["docker-compose.yml"]),
+    ("GENZOROOM_ALLOWED_CIDRS", ["compose.release.yml"]),
     ("GENZOROOM_PERSIST_ROOT", ["compose.release.yml"]),
     ("IMMICH_DOCKER_NETWORK", ["compose.release.yml", "compose.release.immich-network.yml"]),
 ])
@@ -366,3 +372,10 @@ def test_distribution_compose_refuses_missing_required_values(compose, variable,
     result = compose(files, **{variable: ""})
     assert result.returncode != 0
     assert variable in result.stderr
+
+
+def test_development_network_override_keeps_policy_at_frontend(compose):
+    services = resolved(compose(["docker-compose.yml", "docker-compose.immich-network.yml"]))["services"]
+    assert services["frontend"]["environment"] == {"GENZOROOM_ALLOWED_CIDRS": "192.0.2.0/24,2001:db8::/64"}
+    assert set(services["backend"]["networks"]) == {"api", "outbound", "immich"}
+    assert not services["backend"].get("ports")

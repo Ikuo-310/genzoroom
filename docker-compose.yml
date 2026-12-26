@@ -1,6 +1,8 @@
 services:
   frontend:
     build: ./frontend
+    environment:
+      GENZOROOM_ALLOWED_CIDRS: ${GENZOROOM_ALLOWED_CIDRS:?Set GENZOROOM_ALLOWED_CIDRS}
     ports:
       - "${GENZOROOM_PORT:-3190}:3190"
     depends_on:

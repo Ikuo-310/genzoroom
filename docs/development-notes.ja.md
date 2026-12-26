@@ -1,5 +1,9 @@
 # GenzoRoom 開発ノート
 
+## 総合監査 第3段階（B-1・C-2、独立レビュー待ち）
+
+基準 main `85552b6f`。ユーザー承認により、元Stackの非COVERの明示的な通常ゴミ箱予約をRAWにも開放した。形式分類と候補検出は変更していない。Dockerの開発・配布両イメージで非rootの共通起動処理を追加し、必須の `GENZOROOM_ALLOWED_CIDRS` をnginxの接続元制限に反映した。対応イメージへの更新後は環境変数の変更とコンテナ再作成で設定できる。Frontend 244件とBackend関連376件、ビルド、Compose展開、隔離nginxで確認。未実施の配布Smokeと実環境の条件は[監査報告E節](research/GENZOROOM_INTEGRATION_AUDIT.md)と[導入ガイド](deployment.ja.md)を参照。
+
 ## 総合監査 第2段階（A-1・C-1、独立レビュー待ち）
 
 基準 main `4a38655e`。Native Exportの受付と復旧で現行engineの判定を共有し、旧版の凍結itemを原本取得前に失敗として保持する。Windowsの環境変数による診断・手動起動は毎回新しいプロフィールを選択し、通常の未完了runを再開しない。終了時にデータは削除しない。関連Backendテスト524件が個別再実行を含め合格。初回失敗2件の内訳と残存制約は[監査報告E節](research/GENZOROOM_INTEGRATION_AUDIT.md)に記録した。

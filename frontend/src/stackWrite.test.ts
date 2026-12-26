@@ -109,11 +109,11 @@ it('uses a bounded backend operation ID for long filename families and maps comp
  expect(draft.groups).toHaveLength(0);expect(draft.writeResults[group.id].status).toBe('success');
 });
 
-it('plans two-member trash as a singleton update and rejects COVER or RAW',()=>{
+it('plans two-member trash as a singleton update and rejects the current COVER',()=>{
  const group={...original,trashAssetIds:['b']};
  expect(buildStackWritePlan([group],[original]).operations[0]).toMatchObject({type:'update',memberIds:['a'],trashAssetIds:['b'],expectedMemberIds:['a','b'],expectedPrimaryAssetId:'a'});
  expect(()=>buildStackWritePlan([{...group,trashAssetIds:['a']}],[original])).toThrow();
- expect(()=>buildStackWritePlan([{...group,members:[a,{...b,is_raw:true}]}],[original])).toThrow();
+ expect(buildStackWritePlan([{...group,members:[a,{...b,is_raw:true}]}],[original]).operations[0].trashAssetIds).toEqual(['b']);
 });
 it('allows the former COVER after changing COVER and preserves the rule through the reducer and plan',()=>{
  let draft=initial();
@@ -127,11 +127,12 @@ it('allows the former COVER after changing COVER and preserves the rule through 
  const undone=reduce(draft,{type:'undo'});
  expect(undone.groups[0].trashAssetIds).toBeUndefined();expect(undone.groups[0].coverAssetId).toBe('b');
 });
-it('keeps a RAW original COVER protected after another member becomes current COVER',()=>{
+it('allows a RAW original COVER to be reserved after another member becomes current COVER',()=>{
  const rawOriginal={...original,members:[{...a,is_raw:true},b]};
- let draft=reduce(emptyStackDraft,{type:'initialize',source:{groups:[rawOriginal],unmatched:[]},assets:[a,b]});
- draft=reduce(draft,{type:'cover',groupId:'old',assetId:'b'});
+ let draft=reduce(emptyStackDraft,{type:'initialize',source:{groups:[rawOriginal],unmatched:[]},assets:rawOriginal.members});
  expect(reduce(draft,{type:'trash',groupId:'old',assetId:'a'})).toBe(draft);
+ draft=reduce(draft,{type:'cover',groupId:'old',assetId:'b'});
+ expect(reduce(draft,{type:'trash',groupId:'old',assetId:'a'}).groups[0].trashAssetIds).toEqual(['a']);
 });
 it('keeps committed Stack results and blocks duplicate trash submission after a partial outcome',()=>{
  const draft={...initial(),groups:[{...original,trashAssetIds:['b']}]};

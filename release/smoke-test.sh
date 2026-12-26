@@ -19,7 +19,9 @@ cleanup() {
 trap cleanup EXIT
 
 # No Immich credentials or host user data are supplied to this disposable startup check.
-container=$(docker run -d --cap-drop ALL --security-opt no-new-privileges:true \
+# Host requests reach the default bridge through its gateway. Keep loopback denied inside.
+gateway=$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')
+container=$(docker run -d -e "GENZOROOM_ALLOWED_CIDRS=$gateway/32" --cap-drop ALL --security-opt no-new-privileges:true \
   --stop-timeout 75 -p 127.0.0.1::3190 \
   --mount "type=bind,source=$storage_root,target=/genzoroom" "$IMAGE_REF")
 port=$(docker port "$container" 3190/tcp | sed 's/.*://')
@@ -37,6 +39,12 @@ done
 [[ $(docker exec "$container" id -g) == 10001 ]]
 [[ $(docker image inspect "$IMAGE_REF" --format '{{index .Config.Labels "org.opencontainers.image.revision"}}') == "$EXPECTED_REVISION" ]]
 docker exec "$container" nginx -t
+docker exec "$container" python -c "
+import http.client, sys
+client = http.client.HTTPConnection('127.0.0.1', 3190, timeout=3)
+client.request('GET', '/api/health', headers={'X-Forwarded-For': sys.argv[1], 'CF-Connecting-IP': sys.argv[1]})
+assert client.getresponse().status == 403
+" "$gateway"
 docker exec "$container" python -c '
 import shutil, sqlite3, sys
 from pathlib import Path

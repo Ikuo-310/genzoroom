@@ -9,7 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from backend_logging import backend_logger
 from immich import (
     IMMICH_TIMEOUT, ImmichRequestError, ImmichAlbumError, get_asset_album_ids, add_asset_to_album,
-    remove_asset_from_album, classify_image_format, _get_asset_stacks, _immich_request, _parse_stack_snapshot,
+    remove_asset_from_album, _get_asset_stacks, _immich_request, _parse_stack_snapshot,
     _log_response_failure, _request_error, _require_configuration, _stack_uuid,
 )
 
@@ -243,11 +243,11 @@ async def apply_stacks(immich_url, api_key, payload: StackApplyRequest, *, trans
             body = response.json()
             if UUID(body["id"]) != asset_id or not isinstance(body.get("originalFileName"), str) or not body["originalFileName"] or not isinstance(body.get("isTrashed"), bool):
                 raise ValueError("Unusable asset state")
-            if classify_image_format(body["originalFileName"])[1] or body["isTrashed"]:
-                raise ValueError("Protected or already trashed asset")
+            if body["isTrashed"]:
+                raise ValueError("Already trashed asset")
             return body
 
-        # Validate reservation provenance before releasing any Stack, including current COVER and RAW.
+        # Validate reservation provenance before releasing any Stack, including the acquisition-time COVER.
         for op in ops:
             if not op.trashAssetIds or op.operationId in results:
                 continue

@@ -11,6 +11,7 @@ services:
         bind:
           create_host_path: false
     environment:
+      GENZOROOM_ALLOWED_CIDRS: ${GENZOROOM_ALLOWED_CIDRS:?Set GENZOROOM_ALLOWED_CIDRS}
       IMMICH_URL: ${IMMICH_URL:-}
       IMMICH_API_KEY: ${IMMICH_API_KEY:-}
     restart: unless-stopped

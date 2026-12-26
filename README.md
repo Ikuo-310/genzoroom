@@ -43,7 +43,7 @@ Automatic detection first looks for photos whose filenames match before the firs
 When filenames differ, GenzoRoom can also compare capture timestamps, camera information, and GPS data (when available).  
 The NAME, TIME, CAM, and GPS badges at the top of each stack indicate the evidence used for matching.
 
-Unwanted photos can be marked for Immich's trash and submitted together with other stack changes after confirmation.
+You can mark original stack members, including RAW photos, for Immich's trash after choosing another photo as cover if needed. Confirm the selection before sending. Removing a photo from a stack alone leaves it in Immich.
 
 GenzoRoom does not directly modify or delete the original image files.
 
@@ -189,6 +189,7 @@ GenzoRoom is distributed as a single Docker image. No source checkout, Node.js, 
 
 2. **Prepare the configuration**  
    Download [`compose.release.yml`](compose.release.yml) and [`.env.example`](.env.example) from this repository, then configure your Immich connection, image tag, and persistent data directory.  
+   Copy `.env.example` to `.env` and set **`GENZOROOM_ALLOWED_CIDRS`** to trusted client networks. Docker startup requires it. GenzoRoom has no login. Check the [network restrictions](docs/deployment.md#trusted-client-networks) before exposing the port, especially behind a proxy.
    Make sure the container has the necessary write permissions for the data directory.
 
 3. **Start GenzoRoom**  

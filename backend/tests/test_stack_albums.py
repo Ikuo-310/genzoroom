@@ -14,7 +14,7 @@ from test_stack_assets import STACK_ID, SECOND_STACK_ID, stack
 X, Y = (str(UUID(int=n)) for n in (501, 502))
 
 
-def run(operations, albums=None, existing=(), failure=None):
+def run(operations, albums=None, existing=(), failure=None, raw_ids=()):
     albums = {asset: set(ids) for asset, ids in (albums or {}).items()}
     stacks = {s['id']: dict(s) for s in existing}
     calls = []
@@ -46,7 +46,7 @@ def run(operations, albums=None, existing=(), failure=None):
         if method == 'GET' and path.startswith('/assets/'):
             asset = path.split('/')[-1]
             owner = next((s for s in stacks.values() if any(a['id'] == asset for a in s['assets'])), None)
-            return httpx.Response(200, json={'id': asset, 'originalFileName': 'photo.jpg', 'isTrashed': False,
+            return httpx.Response(200, json={'id': asset, 'originalFileName': 'photo.dng' if asset in raw_ids else 'photo.jpg', 'isTrashed': False,
                                             'stack': {'id': owner['id'], 'primaryAssetId': owner['primaryAssetId']} if owner else None})
         if path == '/assets':
             assert body['force'] is False
@@ -131,12 +131,14 @@ def test_original_cover_trash_retains_membership_and_keeps_stack_result(trash_st
     operation = op('update', memberIds=[B, C], primaryAssetId=B, trashAssetIds=[A], expectedMemberIds=[A, B, C], expectedPrimaryAssetId=A)
     def failure(method, path, body):
         if path == '/assets': return httpx.Response(trash_status)
-    results, calls, albums, _ = run([operation], {A: {X}, B: {Y}}, [stack(member_ids=[A, B, C])], failure)
+    results, calls, albums, stacks = run([operation], {A: {X}, B: {Y}}, [stack(member_ids=[A, B, C])],
+                                         failure, raw_ids=(A, C))
+    assert {member['id'] for member in stacks[NEW]['assets']} == {B, C}
     assert results[0].status == 'success'
     assert results[0].trashStatus == ('success' if trash_status == 204 else 'failed')
     assert albums[B] == {X, Y} and albums[A] == {X}
     assert not any(m == 'DELETE' and p.startswith('/albums/') and b['ids'] == [A] for m, p, b in calls)
-    assert ('DELETE', '/assets', {'ids': [A], 'force': False}) in calls
+    assert [call for call in calls if call[1] == '/assets'] == [('DELETE', '/assets', {'ids': [A], 'force': False})]
     assert calls.index(('PUT', f'/albums/{X}/assets', {'ids': [B]})) < calls.index(('DELETE', f'/stacks/{STACK_ID}', None))
 
 

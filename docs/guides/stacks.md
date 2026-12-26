@@ -58,11 +58,11 @@ Click another photo card within the stack to make it the new cover photo.
 
 ### 5 Immich Trash Reservation
 
-Right-click a photo inside a stack to open a menu containing **Move to Trash**.
+Right-click an original member of an existing stack and choose **Move to Trash**. This includes RAW photos. The current cover and newly added photos cannot be reserved. To reserve the original cover, choose another cover first. Removing a photo from a stack alone never sends it to Trash.
 
 This feature lets you move unwanted photos from a stack to Immich's Trash without permanently deleting the original files.
 
-The action is only queued at this stage. It is not executed until you click **Submit to Immich**.
+The action is only queued at this stage. It is not executed until you click **Submit to Immich** and confirm.
 
 ## Outside Stack Candidates
 

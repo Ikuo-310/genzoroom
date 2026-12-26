@@ -76,6 +76,8 @@
 - **影響・既知事項**　予約・確認操作は必要だが、保護対象の原本が Trash に移り得る。完全削除要求ではない。復旧猶予はサーバー設定に左右される。[Immich の期限処理](https://github.com/immich-app/immich/blob/v3.3.3/server/src/services/asset.service.ts#L295-L308) と [Trash 指定](https://github.com/immich-app/immich/blob/v3.3.3/server/src/services/asset.service.ts#L385-L392) を参照。AGENTS の RAW 保護に抵触し、既存 DNG 試験（同 104–108）では検出できない。
 - **方向**　RAW 判定の対応表を更新し、削除可否は不明形式を含め安全側に限定する。写真の Native 受理可否とは分離し、通常／元 COVER の両方で UI と最終送信 0 件を確認する。
 
+- **第3段階・修正済み・独立レビュー待ち**　ユーザー承認により、形式で通常Trashを禁止する旧仕様を廃止。候補検出や形式分類は維持した。元Stackに所属していた現在の非COVERだけを明示予約し、送信確認後に元構成・所有・解除結果・未Trashを検査する。DNGと元COVERのDNGで予約IDだけへの `force: false` を確認。現COVER、追加メンバー、所有不一致、既にTrashの対象を拒否。模擬の実所属で予約対象のAlbum維持、未予約RAWのStack残留とTrash要求対象外を確認した。単独離脱やExportからTrashは発生しない。Immich側の保持期限には注意が必要。
+
 ### B-2　High　別 Stack の重複 Asset に Tag と Album が先に付く
 
 - **条件・根拠**　生成物が既存の別 Stack 所属 Asset と重複し、Upload が 200／duplicate を返す。[Immich は同一ユーザーの checksum で既存 ID を返す](https://github.com/immich-app/immich/blob/v3.3.3/server/src/services/asset-media.service.ts#L203-L216)。`backend/immich_export.py:145–162` は source 自身だけを除外して Tag・Album を書き、170–198 行で別 Stack を拒否する。
@@ -132,6 +134,8 @@
 - **条件・根拠**　`compose.release.yml:4–6` はホスト IP を限定しない。[Docker の既定動作](https://docs.docker.com/engine/network/port-publishing/#setting-the-default-bind-address-for-containers) では全ホストアドレスが対象。`release/nginx.conf:26–39,72–80`、`backend/main.py:220–222,425–438,489–499,789–791` は Windows の LocalHost 認証を経ず、設定された Immich 接続で処理する。
 - **影響・既知事項**　architecture 17 行の単一ユーザー前提は、ポートへ到達できる利用者を信頼できる場合に限り成立する。第三者が到達できる構成では、設定ユーザーの権限での画像閲覧や書込みをアプリ利用者ごとに制限できない。Immich 側の Asset 認可は設定キーに対するもの。README.ja.md 194 行と導入ガイドの接続案内だけではこの制約が分かりにくい。実際の外部到達性・被害は未確認。
 - **方向**　配布前に許可する接続元と認証の責任を明記する。信頼できる利用者に公開範囲を絞り、必要な構成では認証付き入口を使う。公開範囲が既に限定された環境とはリスクを分ける。
+
+- **第3段階・修正済み・独立レビュー待ち**　単一ユーザー向けのまま、開発・配布の両Docker版で `GENZOROOM_ALLOWED_CIDRS` を必須化。非root起動時にIPv4／IPv6のネットワークを正規化し、未設定・空・不正値・全域許可を拒否。nginxは転送ヘッダーを信用せず、接続元に基づき全locationの前で許可外に403を返す。模擬環境で複数CIDR・両アドレス体系・偽装ヘッダーを確認。ホストのポート公開設定は維持し、NATやプロキシによる接続元の集約は運用側で検証する。共有ゲートウェイの一括許可を避け、外部公開には認証付き入口と直接接続の遮断が必要。
 
 ### C-3　Medium　Docker の接続先変更後、開いたままの旧タブから新プロフィールに保存できる条件がある
 
@@ -215,16 +219,16 @@
 | ID | 初回重要度 | 対応状況 | 対応方針・確認事項 |
 |---|---|---|---|
 | A-1 | High | 修正・独立レビューPASS | 凍結engine不一致を取得前に拒否。3中断状態で生成・登録0件、適合itemの復旧を確認 |
-| B-1 | High | 仕様判断待ち | RAW判定漏れは現行仕様に対する指摘。明示的なRAWのゴミ箱移動を許可するか検討中。スタック離脱とTrashは別操作とし、原本保護・確認・所有関係検査を維持する |
+| B-1 | High | 修正済み・独立レビュー待ち | 承認済み仕様変更。RAWも明示予約と確認で通常Trashへ移動。COVER・元所属・解除検査とAlbum保持を確認 |
 | B-2 | High | 修正・独立レビューPASS | 既知の重複先所有競合をTag／Album書込み前に拒否、後発競合はStack書込み直前にも照合 |
 | B-3 | High | 修正・独立レビューPASS | 既知の解放依存不成立を先行Album書込み前に拒否、依存元・先への伝播と独立操作の継続 |
 | B-4 | Medium | 未対応 | Nativeの不確定登録後の明示Retryで生じ得る重複（既知R-01） |
 | C-1 | High | 修正・独立レビューPASS | 診断ごとに新規プロフィール。同一接続先でも通常runの復旧・登録0件を確認 |
-| C-2 | High | 対応方針検討 | Dockerの単一ユーザー信頼境界、公開ポート、接続元制限・認証の責任を整理。実際の外部到達性は未確認 |
+| C-2 | High | 修正済み・独立レビュー待ち | 両Docker版で接続元CIDR必須。nginxの許可・403を確認。実配備の接続元確認と外部認証は管理者が担当 |
 | C-3 | Medium | 未対応 | プロフィール変更後の旧タブからの保存を防止 |
 | C-4 | Medium | 未対応 | 終了・再起動でのサムネイル更新予約消失と古い公開画像の残留を防止 |
 
-初回 Critical 0／High 6／Medium 3／Low 0。独立レビュー完了はHigh 4件、残りHigh 2件・Medium 3件。**総合判定はFAILのまま**とし、全対応後に残存リスクと必要な受入条件を再評価する。
+初回 Critical 0／High 6／Medium 3／Low 0。独立レビュー完了はHigh 4件、修正済み・独立レビュー待ちはHigh 2件、残りはMedium 3件。**総合判定はFAILのまま**とし、全対応後に残存リスクと必要な受入条件を再評価する。
 
 ### 第1段階：B-2・B-3修正と独立レビュー
 
@@ -248,8 +252,14 @@ DotはGitHub上で実リモートHEADと差分7ファイル（Backend実装2・�
 
 両指摘の対象範囲は独立静的レビューPASS。既登録か不明な過去のImmich出力を自動削除しない。診断データは終了後も残るため、今後の容量整理では診断専用の識別・安全な整理方法を検討する。機械的なprofile削除は行わない。RAWリセット検査の初回失敗は単独再実行成功であるが原因未特定として残す。Dot自身のテスト再実行・実機起動は未実施。
 
+### 第3段階　B-1・C-2（修正済み・独立レビュー待ち）
+
+基準 `85552b6f`。Frontend関連244件、TypeScript、production build合格。Python 3.14の関連376件は修正後の対象再実行を含め合格。既存のキャッシュ検査はSSEの明示的な `proxy_cache off` まで拒否したため、キャッシュ有効化を検出するよう修正した。開発・配布のCompose展開、両Immich network override、配布Smokeのシェル構文を確認した。
+
+WSLの一時領域で非root nginx 1.30.9を使用。起動スクリプトの出力先とnginxのパス、worker数、待受をテスト用に変更し、両構成で `nginx -t`、IPv4／IPv6の許可元のUI応答、許可外の各11経路（UI・API・画像・SSE・長時間処理等）の403、転送ヘッダー偽装、Smoke追加分の拒否検査を確認した。Dockerデーモン停止中につきイメージビルド・コンテナ起動・実ブリッジ経由の疎通と配布Smoke全体は未実施。CIと実環境での確認を残す。NAS・実写真・本番Immich・ブラウザーは未使用。Dotレビュー未実施。
+
 ### 後続工程の進め方
 
-第2段階の独立レビュー後の優先候補はB-1・C-2（保護と信頼境界の仕様確定後の対応）、B-4・C-3・C-4（Retryと保存・表示の一貫性）。工程の順序・実装範囲は各着手前にユーザーと確認する。データ保全の指摘解消を優先し、Preview等の性能最適化は別工程とする。
+第3段階の独立レビュー後の優先候補はB-4・C-3・C-4（Retryと保存・表示の一貫性）。工程の順序・実装範囲は各着手前にユーザーと確認する。データ保全の指摘解消を優先し、Preview等の性能最適化は別工程とする。
 
 Immich v4.0.0の上流ソースもDotが追加静的照合した。[RAW分類一覧](https://github.com/immich-app/immich/blob/v4.0.0/server/src/utils/mime-types.ts) のraw mapの拡張子集合はv3.3.3と同じ。Immichの内部分類をそのままGenzoRoomのRAW保護条件とみなさない。また [Stack controller](https://github.com/immich-app/immich/blob/v4.0.0/server/src/controllers/stack.controller.ts) ではPATCHが現行標準、従来のPUTも同じupdate処理へ委譲する互換経路として残り、v5で削除する旨のTODOがある。今回の修正ではPUT→PATCH移行を行わない。v4系の実サーバー全APIの互換性・競合条件は網羅的に検証していない。旧バージョンでの検証結果は履歴として残す。
