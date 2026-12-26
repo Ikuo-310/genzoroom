@@ -46,7 +46,7 @@
 - **今回の隔離検証**　指定 venv の Python 3.14.5、backend 作業ディレクトリ、`-B`。DB 接続をメモリ内の行の代役にし、旧版と旧 commit、schema 1、既存 DEFAULT fixture の active／waiting 1件を実 `_read_run` → `_process_item` へ渡した。LightCraft 選択時に生成代役 1 回、登録代役 1 回、保存代役は transition 2 回と complete 1 回。DB・実 EXE・Immich は不使用。起動と reclaim は静的追跡。既存 `tests/test_raw_export_runtime.py:154–195,284–302,330–334` は異種経路、Reset 後の凍結復旧、旧版の新規拒否を別々に扱う。
 - **既知事項・方向**　[事前調査 §6](lightcraft/LIGHTCRAFT_V024_INTEGRATION_RESEARCH.md#6-編集永続化出力への波及) の未確認条件。移植で新設されたと断定しない。再生成直前に凍結 tuple の適合を確認し、不適合は当該 item を失敗として保持する。ユーザーが現行設定で再投入できるようにし、他項目の回復を妨げない。旧版の waiting／encoding／registering から登録 0 件を回帰条件とする。
 
-- **第2段階・修正済み・独立レビュー待ち**　修正前の隔離DBで旧版の waiting が取得処理へ進むことを再現。新規受付と同じ engine 名・manifest の version／upstream commit・settings schema を、復旧時にも凍結Recipeと照合する。waiting／encoding／registering と4項目の単独不一致を組み合わせた12件で、不適合itemの詳細・原本取得、Native生成、登録は各0件。同じrunの適合itemは完了。不適合は Queue と run item に failed として残し、item のエラーは `unsupported_processing_version`。旧Recipe・History・凍結記録を保持し、現行設定保存後の明示Retryを確認した。中断前の登録成否は確定できず、既存出力は削除しない。
+- **第2段階・修正済み（独立レビューはE節参照）**　修正前の隔離DBで旧版の waiting が取得処理へ進むことを再現。新規受付と同じ engine 名・manifest の version／upstream commit・settings schema を、復旧時にも凍結Recipeと照合する。waiting／encoding／registering と4項目の単独不一致を組み合わせた12件で、不適合itemの詳細・原本取得、Native生成、登録は各0件。同じrunの適合itemは完了。不適合は Queue と run item に failed として残し、item のエラーは `unsupported_processing_version`。旧Recipe・History・凍結記録を保持し、現行設定保存後の明示Retryを確認した。中断前の登録成否は確定できず、既存出力は削除しない。
 
 ### A の効率と証拠の限界
 
@@ -125,7 +125,7 @@
 - **影響・既知事項**　[手動起動 3 行](../windows-local-poc.md)、[Tauri 40,85 行](../windows-tauri-poc.md)、architecture 1915 行、CLI help の一時・空プロフィールという説明と矛盾。隔離と思って起動すると通常の編集内容・キャッシュが対象になり、active run があれば `main.py:200` で明示 Start なしに復旧し得る。実 DB での再開は試していない。別 URL・別ユーザー間の ID 衝突ではない。
 - **方向**　まず診断起動を隔離手段として案内しない。通常と共有する仕様なら既存 run の扱いも明示し、隔離を要件にする場合は通常 DB を開かないことと自動登録 0 件を確認する。
 
-- **第2段階・修正済み・独立レビュー待ち**　同一URL・ユーザーで通常の未完了runを用意し、修正前は管理下の診断・手動起動の双方で取得処理へ進むことを再現。診断時は認証後に毎回32バイトの乱数を64桁の小文字16進IDとし、既存の保存先検証を通す。実 lifespan と隔離SQLite・模擬接続で、各モード連続2回ともDB・キャッシュ分離、空のQueue、取得・登録0件、通常run・設定・資格情報不変を確認した。終了後も診断データは残るが次回は再利用しない。接続先Immichへの操作自体は隔離されない。
+- **第2段階・修正済み（独立レビューはE節参照）**　同一URL・ユーザーで通常の未完了runを用意し、修正前は管理下の診断・手動起動の双方で取得処理へ進むことを再現。診断時は認証後に毎回32バイトの乱数を64桁の小文字16進IDとし、既存の保存先検証を通す。実 lifespan と隔離SQLite・模擬接続で、各モード連続2回ともDB・キャッシュ分離、空のQueue、取得・登録0件、通常run・設定・資格情報不変を確認した。終了後も診断データは残るが次回は再利用しない。接続先Immichへの操作自体は隔離されない。
 
 ### C-2　High　Docker の単一ユーザー前提が公開ポートの利用条件に反映されていない
 
@@ -214,17 +214,17 @@
 
 | ID | 初回重要度 | 対応状況 | 対応方針・確認事項 |
 |---|---|---|---|
-| A-1 | High | 修正済み・独立レビュー待ち | 凍結engine不一致を取得前に拒否。3中断状態で生成・登録0件、適合itemの復旧を確認 |
+| A-1 | High | 修正・独立レビューPASS | 凍結engine不一致を取得前に拒否。3中断状態で生成・登録0件、適合itemの復旧を確認 |
 | B-1 | High | 仕様判断待ち | RAW判定漏れは現行仕様に対する指摘。明示的なRAWのゴミ箱移動を許可するか検討中。スタック離脱とTrashは別操作とし、原本保護・確認・所有関係検査を維持する |
 | B-2 | High | 修正・独立レビューPASS | 既知の重複先所有競合をTag／Album書込み前に拒否、後発競合はStack書込み直前にも照合 |
 | B-3 | High | 修正・独立レビューPASS | 既知の解放依存不成立を先行Album書込み前に拒否、依存元・先への伝播と独立操作の継続 |
 | B-4 | Medium | 未対応 | Nativeの不確定登録後の明示Retryで生じ得る重複（既知R-01） |
-| C-1 | High | 修正済み・独立レビュー待ち | 診断ごとに新規プロフィール。同一接続先でも通常runの復旧・登録0件を確認 |
+| C-1 | High | 修正・独立レビューPASS | 診断ごとに新規プロフィール。同一接続先でも通常runの復旧・登録0件を確認 |
 | C-2 | High | 対応方針検討 | Dockerの単一ユーザー信頼境界、公開ポート、接続元制限・認証の責任を整理。実際の外部到達性は未確認 |
 | C-3 | Medium | 未対応 | プロフィール変更後の旧タブからの保存を防止 |
 | C-4 | Medium | 未対応 | 終了・再起動でのサムネイル更新予約消失と古い公開画像の残留を防止 |
 
-初回 Critical 0／High 6／Medium 3／Low 0。独立レビュー完了はHigh 2件、修正済み・独立レビュー待ちはHigh 2件、その他はHigh 2件・Medium 3件。**総合判定はFAILのまま**とし、全対応後に残存リスクと必要な受入条件を再評価する。
+初回 Critical 0／High 6／Medium 3／Low 0。独立レビュー完了はHigh 4件、残りHigh 2件・Medium 3件。**総合判定はFAILのまま**とし、全対応後に残存リスクと必要な受入条件を再評価する。
 
 ### 第1段階：B-2・B-3修正と独立レビュー
 
@@ -237,9 +237,16 @@ DotはGitHub上で実リモートHEADと差分7ファイル（Backend実装2・�
 
 両指摘の対象範囲は独立静的レビューPASS、追加Findingなし。検査と外部API書込みは非原子的であり、後発競合、Album処理・解放の途中失敗による部分変更は残り得る。既存の部分成功に関する記録を維持し、無条件の自動削除・復元を行わない。Dot自身によるテスト再実行、実写真・本番Immich・ブラウザーでの操作は未実施。
 
-### 第2段階　A-1・C-1修正（独立レビュー待ち）
+### 第2段階：A-1・C-1修正と独立レビュー
 
-基準 `4a38655e`。Python 3.14.5 で Windows 起動・Storage・Export・Recipe／History 関連524件を選択。初回522件合格。RAWリセットのDB失敗テストは期待503に対し502、単独再実行で合格（初回原因未特定）。Smoke用SQLite検査はサンドボックスの一時パスの `#` でURIを開けず、通常の一時領域で単独合格。実資格情報テスト1件を除外。`--check-runtime` のオフライン・非永続性も確認。実アプリ起動、本番Immich、実写真、配布物での手動検証は未実施。Dotの独立レビューは未実施。
+基準 `4a38655e`。Python 3.14.5 で Windows 起動・Storage・Export・Recipe／History 関連524件を選択。初回522件合格。RAWリセットのDB失敗テストは期待503に対し502、単独再実行で合格（初回原因未特定）。Smoke用SQLite検査はサンドボックスの一時パスの `#` でURIを開けず、通常の一時領域で単独合格。実資格情報テスト1件を除外。`--check-runtime` のオフライン・非永続性も確認。実アプリ起動、本番Immich、実写真、配布物での手動検証は未実施。独立レビューは以下に記録する。
+
+実装Commit [`5cf6f03182e250d8f5f4ece9ea0c7cabc43da446`](https://github.com/Ikuo-310/genzoroom/commit/5cf6f03182e250d8f5f4ece9ea0c7cabc43da446)。Dotは実リモートHEAD、親基準からの変更10ファイル（実装3・テスト2・文書5）と追加テストをGitHub上で静的照合した。
+
+- A-1：`current_export_engine()` で現行manifest由来のengine version／commitと既存のNative settings schemaを一元化し、通常のExport選択・サムネイル状態参照と凍結itemの復旧に共用。原本取得前のengine不一致拒否を確認した。追加テストはwaiting／encoding／registeringと4 identity項目の組合せ12件を含み、不適合itemの生成・登録なし、同run内の適合itemの成功、旧Recipe／History／凍結記録の保持と明示Retryを検査する。
+- C-1：認証後の診断／手動起動で毎回 `secrets.token_hex(32)` による新規profile IDを採用し、通常起動の決定的IDを維持。既存の保存先検証と起動経路を再利用する。追加テストは管理下／手動の各モードについて、通常と同一接続先での独立DB・キャッシュ、空Queue、通常run不変、復旧・登録0件、連続起動のID分離と保存済み資格情報維持を検査する。
+
+両指摘の対象範囲は独立静的レビューPASS。既登録か不明な過去のImmich出力を自動削除しない。診断データは終了後も残るため、今後の容量整理では診断専用の識別・安全な整理方法を検討する。機械的なprofile削除は行わない。RAWリセット検査の初回失敗は単独再実行成功であるが原因未特定として残す。Dot自身のテスト再実行・実機起動は未実施。
 
 ### 後続工程の進め方
 
