@@ -10,7 +10,7 @@ import re
 from datetime import datetime, timezone
 from uuid import UUID
 
-from edit_store import StoreConflict, StoreUnavailable, _connection, _json
+from edit_store import StoreConflict, StoreUnavailable, _connection, _json, thumbnail_recipe_key
 
 MAX_SETTINGS_BYTES = 256 * 1024
 MAX_SETTINGS_DEPTH = 32
@@ -413,6 +413,8 @@ def get_raw_thumbnail_recipe_states(asset_ids: list[UUID]) -> dict[str, dict]:
             except (ValueError, TypeError, KeyError, IndexError, RecursionError, UnicodeError):
                 raise StoreUnavailable() from None
             result[key] = {"recipeRevision": revision, "edited": edited}
+            if edited:
+                result[key]["recipeKey"] = thumbnail_recipe_key({**identity, "settings": json.loads(encoded)})
         connection.commit()
         return result
 

@@ -132,7 +132,8 @@ def test_failure_preserves_old_publication_and_capacity_eviction_publishes_missi
 
             scheduler.schedule(C, immediate=True)
             async def published():
-                while scheduler.generation_state(C) != "published":
+                # Publication precedes asynchronous pruning and its eviction event.
+                while scheduler.generation_state(C) != "published" or scheduler.generation_state(A) != "cache_missing":
                     await asyncio.sleep(0.001)
             await asyncio.wait_for(published(), 2)
             events = []

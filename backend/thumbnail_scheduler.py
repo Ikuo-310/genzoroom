@@ -14,9 +14,10 @@ DEBOUNCE_SECONDS = 60
 
 
 class ThumbnailScheduler:
-    def __init__(self, cache, generate, *, clock=monotonic, publication_hub=None):
+    def __init__(self, cache, generate, *, clock=monotonic, publication_hub=None, recipe_states=None):
         self.cache, self._generate, self._clock = cache, generate, clock
         self.publication_hub = publication_hub
+        self._recipe_states = recipe_states
         self._deadlines = {}
         self._pending = OrderedDict()
         self._wake = asyncio.Event()
@@ -117,8 +118,13 @@ class ThumbnailScheduler:
             thumbnail_log("started", component="thumbnail_scheduler", assetId=str(asset_id))
             self._publish(asset_id, "running")
             try:
+                # Once active, a concurrent Recipe change invalidates this entire attempt.
+                recipe_key = None
+                if self._recipe_states is not None:
+                    states = await run_in_threadpool(self._recipe_states, [asset_id])
+                    recipe_key = states[str(asset_id)]["recipeKey"]
                 content = await self._generate(asset_id)
-                prepared = await run_in_threadpool(self.cache.prepare_store, content)
+                prepared = await run_in_threadpool(self.cache.prepare_store, content, recipe_key)
                 try:
                     published = False
                     async with self.mutation_lock:

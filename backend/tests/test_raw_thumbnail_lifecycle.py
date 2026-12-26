@@ -65,6 +65,8 @@ def test_raw_thumbnail_batch_state_matches_the_existing_eligibility_contract(lif
 
     monkeypatch.setattr(store, "_read_history", unexpected_history_restore)
     result = store.get_raw_thumbnail_recipe_states([ASSET])
+    if kind == "edited":
+        assert result[str(ASSET)].pop("recipeKey") == edit_store.thumbnail_recipe_key(existing["currentRecipe"])
     assert result[str(ASSET)] == {
         "recipeRevision": existing["revision"] if existing is not None else None,
         "edited": existing["exportEligible"] if existing is not None else False,

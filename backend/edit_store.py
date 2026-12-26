@@ -1,5 +1,6 @@
 """SQLite persistence for asset edit states and the asset-level Export Queue."""
 
+import hashlib
 import json
 import sqlite3
 from contextlib import contextmanager
@@ -349,6 +350,11 @@ def get_edit_statuses(asset_ids: list[UUID]) -> dict[str, bool]:
     return result
 
 
+def thumbnail_recipe_key(recipe):
+    # Revisions include History-only saves. Only rendering inputs identify a publication.
+    return hashlib.sha256(_json(recipe).encode("utf-8")).hexdigest()
+
+
 def get_thumbnail_recipe_states(asset_ids: list[UUID]) -> dict[str, dict]:
     from storage import development_engine
     if development_engine() == "lightcraft":
@@ -373,8 +379,10 @@ def get_thumbnail_recipe_states(asset_ids: list[UUID]) -> dict[str, dict]:
                     raise InvalidEditState("invalid_thumbnail_recipe")
                 recipe = _recipe(json.loads(row["current_recipe_json"]), row["recipe_version"])
                 validate_source_identity(json.loads(row["source_identity_json"]), asset_id)
-                result[str(asset_id)] = {"recipeRevision": row["revision"],
-                                         "edited": has_non_default_recipe({"currentRecipe": recipe})}
+                edited = has_non_default_recipe({"currentRecipe": recipe})
+                result[str(asset_id)] = {"recipeRevision": row["revision"], "edited": edited}
+                if edited:
+                    result[str(asset_id)]["recipeKey"] = thumbnail_recipe_key(recipe)
             except (ValueError, TypeError, KeyError, IndexError, RecursionError, InvalidEditState):
                 raise StoreUnavailable() from None
     return result

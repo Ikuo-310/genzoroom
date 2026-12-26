@@ -504,7 +504,7 @@ def test_thumbnail_status_preserves_mixed_raw_revision_states_in_a_thousand_asse
     states = {str(asset_id): {"recipeRevision": None, "edited": False} for asset_id in asset_ids}
     states[str(asset_ids[1])] = {"recipeRevision": 0, "edited": False}
     states[str(asset_ids[2])] = {"recipeRevision": 1, "edited": False}
-    states[str(asset_ids[3])] = {"recipeRevision": 2, "edited": True}
+    states[str(asset_ids[3])] = {"recipeRevision": 2, "edited": True, "recipeKey": "a" * 64}
     cache.store(asset_ids[3], b"current engine publication")
     monkeypatch.setattr(main, "get_thumbnail_recipe_states", lambda _ids: states)
 
@@ -525,7 +525,7 @@ def test_thumbnail_status_preserves_mixed_raw_revision_states_in_a_thousand_asse
             "recipeRevision": 1, "state": "recipe_default", "publicationVersion": None,
         }
         assert items[str(asset_ids[3])] == {
-            "recipeRevision": 2, "state": "published", "publicationVersion": cache.version(asset_ids[3]),
+            "recipeRevision": 2, "state": "reserved", "publicationVersion": cache.version(asset_ids[3]),
         }
 
     asyncio.run(run())
@@ -627,10 +627,10 @@ def test_slow_thumbnail_disk_prepare_does_not_hold_recipe_mutation_fence(setup, 
     entered, release = threading.Event(), threading.Event()
     prepare = cache.prepare_store
 
-    def delayed_prepare(content):
+    def delayed_prepare(content, recipe_key):
         entered.set()
         release.wait(3)
-        return prepare(content)
+        return prepare(content, recipe_key)
 
     monkeypatch.setattr(cache, "prepare_store", delayed_prepare)
     hub = main.app.state.thumbnail_publication_hub
@@ -883,5 +883,92 @@ def test_server_shutdown_closes_existing_and_rejects_new_sse_subscribers(setup):
             assert getattr(error, "status_code", None) == 503
         else:
             raise AssertionError("a new SSE request was accepted during shutdown")
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("native", [False, True])
+@pytest.mark.parametrize("change", ["recipe", "history", "failure", "reset", "during_generation"])
+def test_restart_reconciles_only_changed_publications(setup, monkeypatch, native, change):
+    import storage
+    from tests.test_raw_thumbnail_lifecycle import save as save_native
+
+    monkeypatch.setattr(storage, "WINDOWS_STORAGE", native)
+    cache, _, now, generate, _ = setup
+
+    def save(revision, exposure):
+        if native:
+            save_native("default" if not exposure else "edited", revision=revision, exposure=exposure)
+        else:
+            edit_store.put_edit_state(ASSET, revision, uuid4(), snapshot(exposure))
+
+    async def start():
+        fresh = ThumbnailCache(cache.root)
+        hub = ThumbnailPublicationHub()
+        worker = ThumbnailScheduler(fresh, generate, clock=lambda: now[0], publication_hub=hub,
+                                    recipe_states=edit_store.get_thumbnail_recipe_states)
+        monkeypatch.setattr(main.app.state, "thumbnail_scheduler", worker)
+        monkeypatch.setattr(main.app.state, "thumbnail_cache", fresh)
+        monkeypatch.setattr(main.app.state, "thumbnail_publication_hub", hub)
+        await worker.start()
+        return worker
+
+    async def status():
+        async with client() as api:
+            response = await api.post("/thumbnail-publications/status", json={"assetIds": [str(ASSET)]})
+            return response.json()["items"][str(ASSET)]
+
+    async def run():
+        save(0, 1)
+        first = await start()
+        first.schedule(ASSET, immediate=True)
+        await until(lambda: first.generation_state(ASSET) == "published")
+        version = cache.version(ASSET)
+        assert version and cache.read(ASSET) == b"rendered"
+        save(1, 1 if change == "history" else 0 if change == "reset" else 2)
+        if change == "reset":
+            await first.reset(ASSET)
+        elif change != "history":
+            first.schedule(ASSET)
+        await first.close()
+
+        worker = await start()
+        try:
+            assert not worker._deadlines
+            item = await status()
+            if change == "reset":
+                assert item["publicationVersion"] is None and item["state"] == "recipe_default"
+                assert cache.read(ASSET) is None and not worker._deadlines
+                return
+            assert item["publicationVersion"] == version
+            if change == "history":
+                assert item["state"] == "published" and not worker._deadlines
+                return
+            assert item["state"] == "reserved" and worker._deadlines[ASSET] == 60
+            now[0] = 20
+            await status()
+            assert worker._deadlines[ASSET] == 60 and generate.await_count == 1
+            if change == "failure":
+                generate.side_effect = RuntimeError()
+            elif change == "during_generation":
+                async def reedit(asset):
+                    async with worker.mutation_lock:
+                        save(2, 3)
+                        worker.schedule(asset)
+                    return b"obsolete"
+                generate.side_effect = reedit
+            now[0] = 60
+            worker._wake.set()
+            await until(lambda: generate.await_count == 2 and worker._active is None)
+            after = await status()
+            if change == "failure":
+                assert after["state"] == "failed" and not worker._deadlines
+                assert cache.read_versioned(ASSET) == (b"rendered", version)
+            elif change == "during_generation":
+                assert after["state"] == "reserved" and cache.read_versioned(ASSET) == (b"rendered", version)
+            else:
+                assert after["state"] == "published" and after["publicationVersion"] != version
+        finally:
+            await worker.close()
 
     asyncio.run(run())

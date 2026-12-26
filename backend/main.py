@@ -190,7 +190,7 @@ async def lifespan(app: FastAPI):
     async def generate(asset_id):
         return await generate_saved_thumbnail(asset_id, immich_url=url, api_key=key,
                                               client=immich_read_client)
-    scheduler = ThumbnailScheduler(cache, generate, publication_hub=publication_hub)
+    scheduler = ThumbnailScheduler(cache, generate, publication_hub=publication_hub, recipe_states=get_thumbnail_recipe_states)
     immich_read_client = create_immich_read_client()
     app.state.immich_read_client = immich_read_client
     app.state.thumbnail_cache = cache
@@ -585,15 +585,20 @@ async def thumbnail_publication_status(payload: ThumbnailPublicationRequest, req
     if scheduler is None or cache is None or hub is None:
         raise _edit_error(503, "thumbnail_scheduler_unavailable")
 
-    def compose(recipe_states, versions, generation_id, sequence, scheduler_states):
+    def compose(recipe_states, publications):
         items = {}
         for asset_id in payload.assetIds:
             key = str(asset_id)
             recipe = recipe_states[key]
             edited = recipe["edited"]
             recipe_revision = recipe["recipeRevision"]
-            state = scheduler_states[key]
-            version = versions.get(key) if edited is True else None
+            state = scheduler.generation_state(asset_id)
+            version, published_key = publications[key] if edited is True else (None, None)
+            # Only requested, already-published images need restart reconciliation.
+            # Do not extend debounce, retry failures on every poll, or replace the last good UUID.
+            if version and state is None and recipe.get("recipeKey") != published_key:
+                scheduler.schedule(asset_id)
+                state = scheduler.generation_state(asset_id)
             if edited is None:
                 visible_state = "recipe_unknown"
             elif edited is not True:
@@ -604,6 +609,7 @@ async def thumbnail_publication_status(payload: ThumbnailPublicationRequest, req
                 visible_state = state or "published"
             items[key] = {"recipeRevision": recipe_revision,
                           "state": visible_state, "publicationVersion": version}
+        generation_id, sequence = hub.position()
         return {"generationId": generation_id, "sequence": sequence, "items": items}
 
     try:
@@ -613,26 +619,20 @@ async def thumbnail_publication_status(payload: ThumbnailPublicationRequest, req
         for _ in range(3):
             start_position = hub.consistency_position()
             recipe_states = await run_in_threadpool(get_thumbnail_recipe_states, payload.assetIds)
-            versions = await run_in_threadpool(cache.versions, payload.assetIds)
+            publications = await run_in_threadpool(cache.publications, payload.assetIds)
             async with scheduler.mutation_lock:
                 current_position = hub.consistency_position()
                 if current_position != start_position:
                     continue
-                generation_id, sequence, _ = current_position
-                scheduler_states = {str(asset_id): scheduler.generation_state(asset_id)
-                                    for asset_id in payload.assetIds}
-                snapshot = compose(recipe_states, versions, generation_id, sequence, scheduler_states)
+                snapshot = compose(recipe_states, publications)
                 break
         if snapshot is None:
             # Under sustained publication churn, take one serialized snapshot rather than
             # returning a mixed Recipe/cache revision or starving the synchronization request.
             async with scheduler.mutation_lock:
                 recipe_states = await run_in_threadpool(get_thumbnail_recipe_states, payload.assetIds)
-                versions = await run_in_threadpool(cache.versions, payload.assetIds)
-                generation_id, sequence = hub.position()
-                scheduler_states = {str(asset_id): scheduler.generation_state(asset_id)
-                                    for asset_id in payload.assetIds}
-                snapshot = compose(recipe_states, versions, generation_id, sequence, scheduler_states)
+                publications = await run_in_threadpool(cache.publications, payload.assetIds)
+                snapshot = compose(recipe_states, publications)
     except StoreUnavailable as error:
         raise _store_error(error) from error
     return JSONResponse(snapshot,

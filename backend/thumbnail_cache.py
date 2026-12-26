@@ -13,6 +13,7 @@ import storage
 
 MAX_CACHE_BYTES = 1_073_741_824
 CACHE_HEADER_PREFIX = b"GENZOROOM-THUMBNAIL-V1 "
+RECIPE_HEADER_PREFIX = b"GENZOROOM-THUMBNAIL-V2 "
 CACHE_HEADER_SIZE = len(CACHE_HEADER_PREFIX) + 32 + 1
 PUBLICATION_VERSION_PATTERN = re.compile(rb"[0-9a-f]{32}")
 
@@ -46,13 +47,24 @@ class ThumbnailCache:
             return False
 
     @staticmethod
-    def _read_publication_version(image) -> str | None:
-        if image.read(len(CACHE_HEADER_PREFIX)) != CACHE_HEADER_PREFIX:
-            return None
+    def _read_header(image):
+        prefix = image.read(len(CACHE_HEADER_PREFIX))
+        recipe_key = None
+        if prefix == RECIPE_HEADER_PREFIX:
+            digest = image.read(64)
+            if not re.fullmatch(rb"[0-9a-f]{64}", digest) or image.read(1) != b" ":
+                return None, None
+            recipe_key = digest.decode("ascii")
+        elif prefix != CACHE_HEADER_PREFIX:
+            return None, None
         version = image.read(32)
         if len(version) != 32 or PUBLICATION_VERSION_PATTERN.fullmatch(version) is None or image.read(1) != b"\n":
-            return None
-        return version.decode("ascii")
+            return None, None
+        return version.decode("ascii"), recipe_key
+
+    @staticmethod
+    def _read_publication_version(image) -> str | None:
+        return ThumbnailCache._read_header(image)[0]
 
     def initialize(self):
         with self._lock:
@@ -127,25 +139,32 @@ class ThumbnailCache:
                 return None
 
     def version(self, asset_id: UUID) -> str | None:
+        return self.publication(asset_id)[0]
+
+    def publication(self, asset_id: UUID):
         with self._lock:
             if asset_id in self._read_failures:
                 # A one-byte probe cannot detect a failure later in a previously unreadable file.
                 result = self.read_versioned(asset_id)
-                return result[1] if result else None
+                if not result:
+                    return None, None
             try:
                 if self._is_invalidated(asset_id):
-                    return None
+                    return None, None
                 with self._path(asset_id).open("rb") as image:
-                    version = self._read_publication_version(image)
+                    version, recipe_key = self._read_header(image)
                     if version is None or not image.read(1):
-                        return None
+                        return None, None
                     self._read_failures.pop(asset_id, None)
-                    return version
+                    return version, recipe_key
             except FileNotFoundError:
-                return None
+                return None, None
             except OSError:
                 thumbnail_log("stat.failed", level="warn", assetId=str(asset_id), errorCode="cache_stat_failed")
-                return None
+                return None, None
+
+    def publications(self, asset_ids):
+        return {str(asset_id): self.publication(asset_id) for asset_id in asset_ids}
 
     def versions(self, asset_ids: list[UUID]) -> dict[str, str | None]:
         with self._lock:
@@ -174,17 +193,21 @@ class ThumbnailCache:
             thumbnail_log("deleted", level="info", assetId=str(asset_id))
             return existed
 
-    def prepare_store(self, content: bytes) -> Path:
+    def prepare_store(self, content: bytes, recipe_key=None) -> Path:
         temporary = None
         try:
-            if not content or len(content) + CACHE_HEADER_SIZE > MAX_CACHE_BYTES:
+            prefix = CACHE_HEADER_PREFIX
+            if recipe_key is not None:
+                prefix = RECIPE_HEADER_PREFIX + recipe_key.encode("ascii") + b" "
+            header = prefix + uuid4().hex.encode("ascii") + b"\n"
+            if not content or len(content) + len(header) > MAX_CACHE_BYTES:
                 raise ValueError("cache_entry_size_limit")
             with self._lock:
                 self.root.mkdir(parents=True, exist_ok=True)
                 output = NamedTemporaryFile(dir=self.root, prefix="thumbnail-", suffix=".tmp", delete=False)
                 temporary = Path(output.name)
             with output:
-                output.write(CACHE_HEADER_PREFIX + uuid4().hex.encode("ascii") + b"\n")
+                output.write(header)
                 output.write(content)
                 output.flush()
                 os.fsync(output.fileno())
