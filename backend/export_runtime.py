@@ -20,6 +20,7 @@ from immich import AssetDetail, ImmichOriginal, get_asset_detail, get_asset_orig
 from jpeg_codec import JpegCodecError, decode_jpeg
 from jpeg_renderer import JpegRenderer
 from raw_export_artifact import MAX_RAW_BYTES, RawExportInput, RawExportError, export_raw_artifact
+from raw_recipe_store import current_export_engine
 from storage import development_engine
 
 
@@ -232,7 +233,11 @@ class ExportRuntime:
                     position=item.position, frozenRevision=item.frozen_revision)
         try:
             native_policy = development_engine() == "lightcraft"
-            if native_policy != (item.kind == "raw"):
+            # Reclaimed items bypass Queue admission. Check the frozen identity, never the live Recipe.
+            if native_policy != (item.kind == "raw") or (native_policy and (
+                item.recipe["engineName"], item.recipe["engineVersion"],
+                item.recipe["engineCommit"], item.recipe["settingsSchemaVersion"],
+            ) != current_export_engine()):
                 await _persist(fail_export_item, run_id, item.asset_id, worker_id, status,
                                "unsupported_processing_version")
                 return

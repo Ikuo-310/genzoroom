@@ -1,5 +1,9 @@
 # GenzoRoom 開発ノート
 
+## 総合監査 第2段階（A-1・C-1、独立レビュー待ち）
+
+基準 main `4a38655e`。Native Exportの受付と復旧で現行engineの判定を共有し、旧版の凍結itemを原本取得前に失敗として保持する。Windowsの環境変数による診断・手動起動は毎回新しいプロフィールを選択し、通常の未完了runを再開しない。終了時にデータは削除しない。関連Backendテスト524件が個別再実行を含め合格。初回失敗2件の内訳と残存制約は[監査報告E節](research/GENZOROOM_INTEGRATION_AUDIT.md)に記録した。
+
 ## 総合監査 第1段階（B-2・B-3）
 
 基準 main 7dbb2011。[監査報告](research/GENZOROOM_INTEGRATION_AUDIT.md)の重複 Export と Stack 再編で、既知の所有競合を外部書込み前に拒否するよう変更。Python 3.14.5 で test_immich_export、test_immich_export_albums、test_stack_write、test_stack_albums、test_stack_trash の計261件合格。実 Immich・実写真は使用していない。

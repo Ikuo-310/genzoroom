@@ -1,6 +1,6 @@
 # Windows ローカル起動 PoC（Phase 1A）
 
-Phase 2B以降、通常のWindowsアプリは[Settingsと保存済み資格情報を使うTauri起動](windows-tauri-poc.md)を利用します。このページの手動起動は環境変数を使う診断モードで、毎回`%LOCALAPPDATA%\GenzoRoom\WindowsPoC\profiles\environment-<ランダムID>`に空のDB・キャッシュを作成します。従来のWindowsPoC直下のDBは自動移行・再利用しません。設定元は混用しません。
+Phase 2B以降、通常のWindowsアプリは[Settingsと保存済み資格情報を使うTauri起動](windows-tauri-poc.md)を利用します。このページの手動起動は環境変数を使う診断モードで、毎回`%LOCALAPPDATA%\GenzoRoom\WindowsPoC\profiles\<ランダムな64桁の16進ID>`に空のDB・キャッシュを作成します。従来のWindowsPoC直下のDBは自動移行・再利用しません。通常起動と同じURL・ユーザーでも保存済み設定を変更せず、通常の未完了Exportを再開しません。診断データは終了後もディスクに残りますが、次回は再利用しません。隔離対象はローカルの保存領域です。診断中の操作は接続先のImmichに反映されるため、書き込み検証にはテスト用の接続先を使用してください。
 
 既存React UIとFastAPIをWindows PCで実行する開発用の起動方法です。Tauri、Python同梱、インストーラー、LightCraft、RAW現像は含みません。Docker版のCompose・nginx・起動入口は従来どおりです。
 

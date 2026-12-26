@@ -579,3 +579,86 @@ def test_mixed_enqueue_rejection_is_atomic_and_raw_api_accepts_saved_recipe(db, 
     response=request('POST','/export/queue',{'assetIds':[str(A)]})
     assert response.status_code==200
     assert response.json()['items'][0]['assetId']==str(A)
+
+
+@pytest.mark.parametrize('stage', ['waiting', 'encoding', 'registering'])
+@pytest.mark.parametrize('field,value', [
+    ('engineVersion', '0.20.0'), ('engineCommit', 'a' * 40),
+    ('engineName', 'other'), ('settingsSchemaVersion', 2),
+])
+def test_recovery_rejects_incompatible_frozen_item_before_acquisition(db, stage, field, value):
+    import json
+    from tests.test_export_queue import database
+
+    save_raw()
+    save_raw(B, exposure=1.5)
+    enqueue_export_assets([A, B])
+    run = create_export_run([A, B], worker_id=uuid4())
+    if stage != 'waiting':
+        begin_export_item(run.run_id, run.worker_id)
+        transition_export_item(run.run_id, A, run.worker_id, 'waiting', 'encoding')
+    if stage == 'registering':
+        transition_export_item(run.run_id, A, run.worker_id, 'encoding', 'registering')
+    frozen = copy.deepcopy(run.items[0].recipe)
+    frozen[field] = value
+    frozen['settings']['version'] = frozen['settingsSchemaVersion']
+    encoded = json.dumps(frozen)
+    with database(db) as connection:
+        connection.execute('UPDATE export_run_items SET frozen_recipe_json=?, recipe_version=? WHERE asset_id=?',
+                           (encoded, frozen['settingsSchemaVersion'], str(A)))
+    source, registrar, generated = MixedSource(), Recorder(), []
+
+    async def artifact(request):
+        generated.append(request.settings)
+        return ExportArtifact('IMG-Genzo04.jpg', b'jpeg')
+
+    async def recover():
+        runtime = ExportRuntime(source=source, family=Family(), registrar=registrar, raw_artifact=artifact)
+        assert await runtime.recover() == run.run_id
+        await runtime.wait()
+
+    asyncio.run(recover())
+    result = get_export_run(run.run_id)
+    assert source.started == [B] and len(source.originals) == 1
+    assert generated == [run.items[1].recipe['settings']]
+    assert [call[0].id for call in registrar.calls] == [B]
+    assert result.status == 'failed' and result.items[1].status == 'succeeded'
+    assert result.items[0].status == 'failed' and result.items[0].error_code == 'unsupported_processing_version'
+    with database(db) as connection:
+        assert connection.execute('SELECT frozen_recipe_json FROM export_run_items WHERE asset_id=?',
+                                  (str(A),)).fetchone() == (encoded,)
+
+
+def test_upgrade_preserves_old_recipe_history_and_requires_explicit_retry(db, monkeypatch):
+    import lightcraft_artifact
+    from tests.test_raw_recipe_store import save
+
+    old = identity(engineVersion='0.20.0', engineCommit='a' * 40)
+    value = settings()
+    value['light']['exposure'] = 1.0
+    with monkeypatch.context() as previous:
+        previous.setattr(lightcraft_artifact, 'ENGINE_VERSION', old['engineVersion'])
+        previous.setattr(lightcraft_artifact, 'ENGINE_COMMIT', old['engineCommit'])
+        saved = save(old, value, import_defaults_fingerprint=raw._digest(raw._settings_json(settings(), 1)))
+        history = raw.get_raw_history(old)
+        enqueue_export_assets([A])
+        run = create_export_run([A], worker_id=uuid4())
+
+    source, registrar = MixedSource(), Recorder()
+
+    async def recover():
+        runtime = ExportRuntime(source=source, family=Family(), registrar=registrar)
+        assert await runtime.recover() == run.run_id
+        await runtime.wait()
+
+    asyncio.run(recover())
+    assert not source.started and not registrar.calls
+    assert get_export_run(run.run_id).items[0].error_code == 'unsupported_processing_version'
+    assert read_saved_recipe(old) == saved and raw.get_raw_history(old) == history
+    assert raw.lookup_raw_recipe(identity()) == {'status': 'engine_incompatible'}
+    save_raw(exposure=1.5)
+    retry_export_assets([A])
+    retry = create_export_run([A])
+    assert retry.items[0].recipe['engineVersion'] == identity()['engineVersion']
+    assert retry.items[0].recipe['settings']['light']['exposure'] == 1.5
+    assert get_export_run(run.run_id).items[0].recipe == run.items[0].recipe

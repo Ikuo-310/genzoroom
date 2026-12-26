@@ -215,10 +215,11 @@ async def load_windows_connection(*, environment=False, recovery=False, managed=
         os.environ.pop("IMMICH_API_KEY", None)
         if url.strip() and key.strip():
             try:
-                active_url, user_id = await identify(url, key)
+                active_url, _ = await identify(url, key)
                 os.environ["IMMICH_URL"] = active_url
                 os.environ["IMMICH_API_KEY"] = key
-                return WindowsConnection(store, source="environment", managed=managed), profile_id(active_url, user_id), None
+                # Never resume a saved or previous diagnostic Queue, even for the same Immich user.
+                return WindowsConnection(store, source="environment", managed=managed), secrets.token_hex(32), None
             except ConnectionSettingsError as error:
                 connection_log("startup.recovery", error=str(error))
                 return WindowsConnection(store, source="environment", error=str(error), managed=managed), None, str(error)

@@ -239,15 +239,23 @@ def _lifecycle_state(connection, identity):
                 baseline=history["baselineSettings"] if history is not None else None)}
 
 
-def select_raw_export_state(connection, asset_id):
-    """Expose only the current engine tuple to Export, thumbnails and edit badges."""
+def current_export_engine():
+    """Use the managed build and Native settings contract for both admission and recovery."""
     from lightcraft_artifact import ENGINE_VERSION, ENGINE_COMMIT
     if not ENGINE_VERSION or not ENGINE_COMMIT:
         return None
+    return ("lightcraft", ENGINE_VERSION, ENGINE_COMMIT, 1)
+
+
+def select_raw_export_state(connection, asset_id):
+    """Expose only the current engine tuple to Export, thumbnails and edit badges."""
+    engine = current_export_engine()
+    if engine is None:
+        return None
     row = connection.execute("""SELECT * FROM asset_raw_recipes WHERE asset_id=? AND engine_name=?
-        AND engine_version=? AND engine_commit=? AND settings_schema_version=1
+        AND engine_version=? AND engine_commit=? AND settings_schema_version=?
         ORDER BY updated_at DESC, recipe_revision DESC LIMIT 1""",
-        (str(asset_id), "lightcraft", ENGINE_VERSION, ENGINE_COMMIT)).fetchone()
+        (str(asset_id), *engine)).fetchone()
     if row is None:
         has_rows = connection.execute("SELECT 1 FROM asset_raw_recipes WHERE asset_id=? LIMIT 1",
                                       (str(asset_id),)).fetchone()
@@ -318,13 +326,11 @@ def get_raw_edit_statuses(asset_ids: list[UUID]) -> dict[str, bool | None]:
 def get_raw_thumbnail_recipe_states(asset_ids: list[UUID]) -> dict[str, dict]:
     if not asset_ids:
         return {}
-    from lightcraft_artifact import ENGINE_VERSION, ENGINE_COMMIT
-
+    engine = current_export_engine()
     result = {str(asset_id): {"recipeRevision": None, "edited": False} for asset_id in asset_ids}
-    if not ENGINE_VERSION or not ENGINE_COMMIT:
+    if engine is None:
         return result
     placeholders = ",".join("?" for _ in asset_ids)
-    engine = ("lightcraft", ENGINE_VERSION, ENGINE_COMMIT, 1)
     with _connection() as connection:
         connection.execute("BEGIN")
         any_rows = {row[0] for row in connection.execute(

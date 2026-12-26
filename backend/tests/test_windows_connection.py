@@ -220,7 +220,7 @@ def test_environment_diagnostic_metadata_reports_only_the_active_environment_tar
         connection, profile, error = asyncio.run(load_windows_connection(environment=True, store=settings, managed=True))
 
     metadata = connection.metadata()
-    assert profile == profile_id("http://active.invalid", active_user) and error is None
+    assert profile and profile != profile_id("http://active.invalid", active_user) and error is None
     assert metadata == {"url": "http://active.invalid", "keyConfigured": True, "source": "environment",
                         "error": None, "managed": True, "pendingRestart": False, "cleanupPending": False}
     assert saved_key not in json.dumps(metadata) and active_key not in json.dumps(metadata)
@@ -303,3 +303,60 @@ def test_real_current_user_vault_roundtrip_without_fixed_fixture_key():
     finally:
         vault.delete(identifier)
     assert vault.get(identifier) is None
+
+
+@pytest.mark.parametrize('managed', [True, False])
+def test_environment_startup_does_not_recover_saved_run(settings, monkeypatch, managed):
+    import edit_store
+    import main
+    import storage
+    from export_runtime_store import create_export_run, recoverable_export_run
+    from tests.test_raw_export_runtime import A, MixedSource, Recorder, save_raw
+    from thumbnail_cache import ThumbnailCache
+
+    url, user, key = 'http://same.invalid', str(uuid4()), secrets.token_hex()
+    entry = settings.save(url, user, key)
+    monkeypatch.setenv('IMMICH_URL', url)
+    monkeypatch.setenv('IMMICH_API_KEY', key)
+
+    async def identify_same(target, credential):
+        return normalize_url(target), user
+
+    monkeypatch.setattr('windows_connection.identify', identify_same)
+    _, saved, error = asyncio.run(load_windows_connection(store=settings, managed=True))
+    assert not error and saved == entry['profile']
+    storage.configure_profile_id(settings.root, saved, windows=True)
+    storage.initialize_storage()
+    normal_db, normal_cache = storage.DB_PATH, ThumbnailCache().root
+    save_raw()
+    edit_store.enqueue_export_assets([A])
+    run = create_export_run([A], worker_id=uuid4())
+    source, registrar = MixedSource(), Recorder()
+    monkeypatch.setattr(main, 'ImmichExportSource', lambda *_: source)
+    monkeypatch.setattr(main, 'ImmichExportRegistrar', lambda *_: registrar)
+    from tests.test_export_runtime import Family
+    monkeypatch.setattr(main, 'ImmichFamilyFilenameProvider', lambda *_: Family())
+    from export_artifact import ExportArtifact
+
+    async def artifact(request):
+        return ExportArtifact('IMG-Genzo04.jpg', b'jpeg')
+
+    from export_runtime import ExportRuntime
+    monkeypatch.setattr(main, 'ExportRuntime', lambda **kwargs: ExportRuntime(**kwargs, raw_artifact=artifact))
+
+    async def launch():
+        _, diagnostic, error = await load_windows_connection(environment=True, store=settings, managed=managed)
+        assert not error
+        storage.configure_profile_id(settings.root, diagnostic, windows=True)
+        async with main.lifespan(main.app):
+            await main.app.state.export_runtime.wait()
+            assert not source.started and not registrar.calls
+            assert storage.DB_PATH != normal_db and main.app.state.thumbnail_cache.root != normal_cache
+            assert edit_store.list_export_queue() == [] and recoverable_export_run() is None
+        return diagnostic
+
+    monkeypatch.setenv('IMMICH_API_KEY', secrets.token_hex())
+    assert asyncio.run(launch()) != asyncio.run(launch())
+    assert settings.read()['selected'] == entry and settings.vault.get(entry['credential']) == key
+    storage.configure_profile_id(settings.root, saved, windows=True)
+    assert recoverable_export_run() == run
