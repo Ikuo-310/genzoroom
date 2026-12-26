@@ -198,3 +198,31 @@ def test_no_album_operations_never_write_albums(kind):
     results, calls, _, _ = run([op(kind)], existing=[] if kind == 'create' else [stack(member_ids=[A, B])])
     assert results[0].status == 'success'
     assert not any(m != 'GET' and p.startswith('/albums/') for m, p, _ in calls)
+
+
+def test_foreign_member_blocks_create_before_album_writes():
+    original = stack(SECOND_STACK_ID, B, [B, C])
+    results, calls, albums, stacks = run([op()], {A: {X}, B: {Y}}, [original])
+    assert results[0].status == 'blocked' and results[0].errorCode == 'membership_dependency'
+    assert albums == {A: {X}, B: {Y}} and stacks == {SECOND_STACK_ID: original}
+    assert all(method == 'GET' for method, _, _ in calls)
+
+
+def test_invalid_transfer_blocks_both_ends_but_independent_create_continues():
+    e, f, g, h = [str(UUID(int=i)) for i in range(801, 805)]
+    operations = [op(name='receive', memberIds=[B, e], primaryAssetId=e),
+                  op('update', memberIds=[A, C, f]), op(name='other', memberIds=[g, h], primaryAssetId=g)]
+    existing = [stack(member_ids=[A, B]), stack(SECOND_STACK_ID, C, [C, D])]
+    results, calls, albums, _ = run(operations, {A: {X}, C: {Y}}, existing)
+    assert [r.status for r in results] == ['blocked', 'blocked', 'success']
+    assert albums == {A: {X}, C: {Y}}
+    assert [call for call in calls if call[0] != 'GET'] == [('POST', '/stacks', {'assetIds': [g, h]})]
+
+
+def test_invalid_destination_prevents_planned_source_delete():
+    existing = [stack(member_ids=[A, B]), stack(SECOND_STACK_ID, C, [C, D])]
+    results, calls, albums, stacks = run([op('delete'), op(name='receive', memberIds=[A, C])],
+                                         {A: {X}, C: {Y}}, existing)
+    assert [r.status for r in results] == ['blocked', 'blocked']
+    assert albums == {A: {X}, C: {Y}} and len(stacks) == 2
+    assert all(method == 'GET' for method, _, _ in calls)

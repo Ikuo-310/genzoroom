@@ -289,6 +289,40 @@ async def apply_stacks(immich_url, api_key, payload: StackApplyRequest, *, trans
             if op.stackId is not None and op.stackId not in lookup:
                 results[op.operationId] = StackWriteResult(operationId=op.operationId, status="failed", errorCode="stack_missing")
                 continue
+
+        # Final membership is unique, so a foreign member's owner must delete or
+        # replace its Stack. Both ends need a viable transfer before either writes.
+        by_stack = {op.stackId: op.operationId for op in ops if op.stackId is not None}
+        transfers = {op.operationId: set() for op in ops}
+        dependencies = {}
+        blocked = set()
+        for op in ops:
+            oid = op.operationId
+            dependencies[oid] = {owners[m] for m in op.memberIds or [] if m in owners and owners[m] != op.stackId}
+            for owner in dependencies[oid]:
+                if owner not in by_stack:
+                    blocked.add(oid)
+                    continue
+                source = by_stack[owner]
+                transfers[oid].add(source)
+                transfers[source].add(oid)
+
+        def block_transfers(pending):
+            # Propagate only from failures, leaving valid cycles intact.
+            visited = set()
+            while pending:
+                oid = pending.pop()
+                if oid in visited:
+                    continue
+                visited.add(oid)
+                if oid not in results:
+                    results[oid] = StackWriteResult(operationId=oid, status="blocked", errorCode="membership_dependency")
+                pending.extend(transfers[oid])
+
+        block_transfers(list(blocked.union(results)))
+        for op in ops:
+            if op.operationId in results:
+                continue
             members = set(op.memberIds or []) | set(op.trashAssetIds)
             if op.stackId:
                 members.update(UUID(a["id"]) for a in lookup[op.stackId]["assets"])
@@ -306,6 +340,7 @@ async def apply_stacks(immich_url, api_key, payload: StackApplyRequest, *, trans
                                    albumCount=len(album_ids[op.operationId]))
             except album_errors as error:
                 album_failure(op, "lookup", error, terminal=True)
+                block_transfers([op.operationId])
 
         for op in ops:
             if op.operationId in results or op.type == "delete":
@@ -321,6 +356,7 @@ async def apply_stacks(immich_url, api_key, payload: StackApplyRequest, *, trans
                         await add_asset_to_album(client, url, headers, album_id, member, batch_id=batch_id, operation_id=op.operationId)
             except album_errors as error:
                 album_failure(op, "add", error, terminal=True)
+                block_transfers([op.operationId])
 
         # Release all changing memberships first, including cycles between two updated Stacks.
         # v3.2.4 PUT changes only primary; membership updates require delete then create.
@@ -346,9 +382,8 @@ async def apply_stacks(immich_url, api_key, payload: StackApplyRequest, *, trans
         for op in ops:
             if op.operationId in results:
                 continue
-            dependencies = {owners[member] for member in op.memberIds if member in owners and owners[member] != op.stackId}
             # Do not steal or merge assets from active or unsuccessfully released Stacks.
-            if any(owner not in released for owner in dependencies):
+            if not dependencies[op.operationId] <= released:
                 results[op.operationId] = StackWriteResult(operationId=op.operationId, status="blocked", errorCode="membership_dependency")
             elif len(op.memberIds) == 1 and op.trashAssetIds:
                 results[op.operationId] = StackWriteResult(operationId=op.operationId, status="success")

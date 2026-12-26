@@ -151,6 +151,39 @@ class ImmichExportRegistrar:
                     raise ValueError("registration_conflict")
                 context_diagnostics["registeredAssetId"] = str(output)
                 runtime_log("registration.uploadCompleted", **trace, registeredAssetId=str(output), result=body["status"])
+
+                async def checked_stacks():
+                    raw = await _get_asset_stacks(url, key, transport=self._transport, batch_id=str(context.run_id))
+                    snapshot = _parse_stack_snapshot(raw, require_primary=True)
+                    source_quarantined = source.id in snapshot.quarantined_member_ids
+                    output_quarantined = output in snapshot.quarantined_member_ids
+                    # Invalid entries preserve possible ownership; unrelated library defects must not block export.
+                    if source_quarantined or output_quarantined:
+                        context_diagnostics.update({"sourceQuarantined": source_quarantined, "outputQuarantined": output_quarantined,
+                            "validStackCount": len(snapshot.stacks), "invalidStackCount": len(snapshot.invalid_stack_ids),
+                            "quarantinedMemberCount": len(snapshot.quarantined_member_ids)})
+                        raise ValueError("invalid_stack_context")
+                    owners = {UUID(member["id"]): stack for stack in snapshot.stacks for member in stack["assets"]}
+                    source_stack, output_stack = owners.get(source.id), owners.get(output)
+                    current_source_members = ({UUID(member["id"]) for member in source_stack["assets"]}
+                                              if source_stack is not None else None)
+                    expected_source_members = set(source_member_ids) if source_stack_context is not None else None
+                    if (source_stack_context is None) != (source_stack is None) or (
+                        source_stack is not None and (
+                            UUID(source_stack["id"]) != UUID(source_stack_context["id"])
+                            or current_source_members != expected_source_members
+                            or UUID(source_stack["primaryAssetId"]) != UUID(source_stack_context["primaryAssetId"])
+                        )
+                    ):
+                        raise ValueError("source_stack_changed")
+                    if output_stack is not None and output_stack is not source_stack:
+                        raise ValueError("registration_conflict")
+                    return source_stack, output_stack
+
+                # A duplicate can belong to another Stack. Tag and Album calls cannot lock ownership.
+                if body["status"] == "duplicate":
+                    phase = "stack_context"
+                    await checked_stacks()
                 phase = "tag"
                 tag = await assign_genzoroom_tag(client, url, headers, output)
                 runtime_log("registration.tagCompleted", **trace, registeredAssetId=str(output), tagId=str(tag))
@@ -167,35 +200,12 @@ class ImmichExportRegistrar:
                                 inheritedAlbumIds=[str(value) for value in album_ids[offset:offset + 20]],
                                 albumCount=len(album_ids), offset=offset, stackStarted=False)
                 phase = "stack_context"
-                raw = await _get_asset_stacks(url, key, transport=self._transport, batch_id=str(context.run_id))
-                snapshot = _parse_stack_snapshot(raw, require_primary=True)
-                source_quarantined = source.id in snapshot.quarantined_member_ids
-                output_quarantined = output in snapshot.quarantined_member_ids
-                # Invalid entries preserve possible ownership; unrelated library defects must not block export.
-                if source_quarantined or output_quarantined:
-                    context_diagnostics.update({"sourceQuarantined": source_quarantined, "outputQuarantined": output_quarantined,
-                        "validStackCount": len(snapshot.stacks), "invalidStackCount": len(snapshot.invalid_stack_ids),
-                        "quarantinedMemberCount": len(snapshot.quarantined_member_ids)})
-                    raise ValueError("invalid_stack_context")
-                owners = {UUID(member["id"]): stack for stack in snapshot.stacks for member in stack["assets"]}
-                source_stack, output_stack = owners.get(source.id), owners.get(output)
-                current_source_members = ({UUID(member["id"]) for member in source_stack["assets"]}
-                                          if source_stack is not None else None)
-                expected_source_members = set(source_member_ids) if source_stack_context is not None else None
-                if (source_stack_context is None) != (source_stack is None) or (
-                    source_stack is not None and (
-                        UUID(source_stack["id"]) != UUID(source_stack_context["id"])
-                        or current_source_members != expected_source_members
-                    )
-                ):
-                    raise ValueError("source_stack_changed")
+                source_stack, output_stack = await checked_stacks()
                 phase = "stack"
                 # Making the output COVER before all Album writes succeed would hide the source from those Albums.
                 context_diagnostics["stackStarted"] = True
                 runtime_log("registration.stackStarted", level="debug", **trace, registeredAssetId=str(output))
                 if output_stack is not None:
-                    if source_stack is None or output_stack["id"] != source_stack["id"]:
-                        raise ValueError("registration_conflict")
                     stack_id = _uuid(output_stack["id"])
                     if _uuid(output_stack["primaryAssetId"]) != output:
                         response = await _immich_request(client, "PUT", url, f"/stacks/{stack_id}", headers=headers,

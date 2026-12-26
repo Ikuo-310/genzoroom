@@ -80,11 +80,15 @@
 - **今回の隔離検証・影響**　`tests/test_immich_export.py:50–148` の Remote に重複 bytes、別 Stack、元 Album 1 件を用意。実 registrar は例外終了し Stack 更新 0 件。模擬の tags と album_members の双方に既存出力 ID が残った。意図しない整理変更に加え、書込み可能な共有 Album なら既存 Asset の公開先が増える可能性がある。共有先での閲覧は未検証。
 - **既知事項・方向**　同 286–293 行の競合テストは Stack 変更だけを検査。既知の途中成功と異なり、開始時点の Stack にも競合がある。duplicate ID 判明直後、Tag／Album の前に既存所有関係と隔離対象を確認する。同一 Stack の再開を維持し、競合時は Tag・Album 書込みも 0 件とする。
 
+- **第1段階・修正済み**　duplicate の返却直後と Stack 処理直前に最新一覧を再取得し、元・出力の隔離、所有関係、元 Stack の ID・メンバー集合・COVER を照合する。MockTransport で既存競合、Upload 中の競合、隔離、構成変更は Upload 以外の書込み 0 件、Tag・Album 実所属不変を確認。同一 Stack の再開では Album 確保後に COVER を変更。照合と書込みは非原子的で、Album 追加後の競合では失敗を返し、先行した Tag・Album を削除しないことも確認した。
+
 ### B-3　High　成立しない Stack 作成でも別 Stack の Album に写真が追加される
 
 - **条件・根拠**　候補 A＋B を編集中に B が別 Stack B＋C に入り、その解放操作がない。`backend/stack_write.py:193–204,292–303,310–323` は最新所有者を取得済みでも B＋C の Album を合算して A に追加する。349–352 行で初めて membership_dependency により拒否する。通常の create に Trash 用の期待構成はない（`frontend/src/stackWrite.ts:49–55`）。
 - **今回の隔離検証・影響**　`tests/test_stack_albums.py:17–71` の模擬実所属で A∈X、B∈Y、既存 B＋C の状態から create(A,B) を実行。結果は blocked、Stack 数 1 のまま、Album PUT 2 件、A∈Y が新たに成立した。送信対象外の Stack 由来の Album が共有されていれば意図しない公開につながり得る。模擬の生の所属を確認した。
 - **既知事項・方向**　後処理の警告許容とは別。開始時点で解放計画のない所属を先行追加前に除外し、関連する再編を止める。正当な循環移動は維持し、外部編入時に書込みなしを検証する。正当な解放予定があって実際の DELETE が失敗した場合の部分成功は別途残る。
+
+- **第1段階・修正済み**　最新所有者に解放操作がない場合は Album 取得前に拒否。移動元と移動先に不成立を伝播し、解放予定だけを根拠に片側を変更しない。MockTransport で上記 A＋B と依存再編の拒否時に対象の書込み 0 件、Album 実所属不変を確認。独立操作、循環移動、元 COVER 移動、離脱、Trash、実際の解放失敗を含め B-2 と合わせて関連 5 ファイル 261 件合格。外部変更はロックできず、Album 追加や DELETE が途中で失敗すれば先行分が残り得る。実際の解放結果を再判定し、未解放メンバーを使う操作は blocked とする。自動復元は行わない。
 
 ### B-4　Medium　Native 登録途中の失敗後、Retry で出力が重複し得る（既知 R-01）
 

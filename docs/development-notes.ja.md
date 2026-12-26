@@ -1,5 +1,9 @@
 # GenzoRoom 開発ノート
 
+## 総合監査 第1段階（B-2・B-3）
+
+基準 main 7dbb2011。[監査報告](research/GENZOROOM_INTEGRATION_AUDIT.md)の重複 Export と Stack 再編で、既知の所有競合を外部書込み前に拒否するよう変更。Python 3.14.5 で test_immich_export、test_immich_export_albums、test_stack_write、test_stack_albums、test_stack_trash の計261件合格。実 Immich・実写真は使用していない。
+
 ## Windows Desktop LightCraft v0.24.0追随（2026-12-26）
 
 [事前統合調査](research/lightcraft/LIGHTCRAFT_V024_INTEGRATION_RESEARCH.md)（GenzoRoom `5d76051d5c3521da3bb1f92916c51b3cbc56fecd`）に基づき、実装Commit [`24cf3083`](https://github.com/Ikuo-310/genzoroom/commit/24cf30835f97ac35b84f37e8c73fc3c62063446a) でWindows DesktopのLightCraft Headless CLIをv0.20.0からv0.24.0へ更新した。固定upstreamは`3fce8cc399e982319f362c7d819221fd1b379562`。現行の正式managed patch、契約番号、成果物の判定条件は[manifest](../native/lightcraft/manifest.json)を正本とする。旧patchの20ファイル／47 hunkに対し、新patchは21ファイル／54 hunk（+1922／−35行）。旧manifestとpatchは履歴として保持した。

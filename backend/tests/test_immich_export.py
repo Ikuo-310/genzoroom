@@ -482,3 +482,49 @@ def test_start_checkpoint_storage_failure_stays_503_and_retains_recoverable_run(
         await worker.wait()
         assert recoverable_export_run().items[0].status == 'waiting'
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize('change', ['existing', 'foreign', 'quarantine', 'members', 'primary', 'late', 'resume'])
+def test_duplicate_registration_checks_ownership_before_writes_and_before_cover(change):
+    album = UUID(int=501)
+    remote = Remote([stack([A, OUT] if change == 'resume' else [A, B])])
+    if change == 'existing':
+        remote.stacks.append(stack([OUT, C], stack_id=OTHER))
+    remote.outputs[b'jpeg'] = ('previous.jpg', OUT)
+    remote.source_albums = [album]
+    remote.album_members = {album: {A}}
+    remote.tags = {B}
+    handle = remote.handle
+
+    async def changing(request):
+        response = await handle(request)
+        if request.url.path == '/api/assets':
+            if change == 'foreign':
+                remote.stacks.append(stack([OUT, C], stack_id=OTHER))
+            elif change == 'quarantine':
+                remote.stacks.append(stack([OUT, C], B, OTHER))
+            elif change == 'members':
+                remote.stacks = [stack([A, C])]
+            elif change == 'primary':
+                remote.stacks = [stack([A, B], B)]
+        if change == 'late' and request.method == 'PUT' and '/albums/' in request.url.path:
+            remote.stacks.append(stack([OUT, C], stack_id=OTHER))
+        return response
+
+    remote.handle = changing
+    registration = registrar(remote).register(detail(), ExportArtifact('IMG-Genzo01.jpg', b'jpeg'), context())
+    if change == 'resume':
+        asyncio.run(registration)
+        assert remote.stacks[0]['primaryAssetId'] == str(OUT)
+        assert remote.album_members == {album: {OUT}} and OUT in remote.tags
+        assert remote.calls.index(('PUT', f'/albums/{album}/assets')) < remote.calls.index(('PUT', f'/stacks/{STACK}'))
+        return
+    with pytest.raises(ExportRegistrationError):
+        asyncio.run(registration)
+    writes = [(m, p) for m, p in remote.calls if m != 'GET']
+    if change == 'late':
+        assert remote.tags == {B, OUT} and remote.album_members == {album: {A, OUT}}
+        assert not any(p.startswith('/stacks') for _, p in writes)
+    else:
+        assert remote.tags == {B} and remote.album_members == {album: {A}}
+        assert writes == [('POST', '/assets')]
