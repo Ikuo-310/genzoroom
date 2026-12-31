@@ -1,5 +1,7 @@
 # RAW適応型プレビュー R1：接続調査・実装設計
 
+> **履歴資料（2026-12-31追記）：** 本書の設計・実装・計測は各工程当時の記録である。現行v0.24.0ではWhole Beforeは独立Geometryを許容し、Region比較のみ共通Geometryを必要とする。StageCache制御は公開接続契約外であり、操作中の全入力がDraftを要求するわけではない。現行の規則は[architecture](../../architecture.md#current-lightcraft-v0240-managed-preview-connection)を参照する。
+
 調査日：2026-10-24（Asia/Tokyo）。**R1は調査・設計・文書化のみ。以下の設計提案は未実装で、R2以降の開始や性能仕様の確定を意味しない。**
 
 ## 1. 基準・目的・確定要件

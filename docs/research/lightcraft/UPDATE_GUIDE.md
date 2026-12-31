@@ -85,7 +85,9 @@ Geometry descriptorを上流機能で置換する場合の比較条件と既存�
 
 以下はv0.18.1以前およびv0.20.0導入時の研究・実装・検証記録である。記載された旧patch一覧、target名、SHA、probe内容、当時の未実装状態は履歴値であり、現行値や更新手順ではない。現行managed構成を判断するときは必ず上記の現行手順・索引とmanifestを使う。
 
-RAW Preview統合はLightCraft v0.14.0で機能完了している。Whole Draft/Full、Native geometry/DPR、Region/Pan/Zoom、Before/After、stale result handling、Recipe restore/RAW Reset、Smoke、Developer Diagnostics RAW Benchmarkを含む。初回RAW open約2秒、cold first Region Plan約660ms（約99.96%がFull source初回生成）、同一document再Plan約0.25msはblocking issueではなく将来の性能最適化候補。条件付きmetadata-only Plan、Full source prewarm、source生成内部最適化は未実装の将来検討であり、[Region設計§18](RAW_REGION_PREVIEW_DESIGN.md#18-raw-preview機能完了と性能課題の扱い2026-10-26)に判断根拠を記録する。
+RAW Preview統合はLightCraft v0.14.0で機能完了していた。Whole Draft/Full、Native geometry/DPR、Region/Pan/Zoom、Before/After、stale result handling、Recipe restore/RAW Reset、Smoke、Developer Diagnostics RAW Benchmarkを含む。当時の初回RAW open約2秒、cold first Region Plan約660ms（約99.96%がFull source初回生成）、同一document再Plan約0.25msおよび最適化候補の判断は[Region設計§18](RAW_REGION_PREVIEW_DESIGN.md#18-raw-preview機能完了と性能課題の扱い2026-10-26)に履歴として記録する。
+
+現行v0.24.0のRegion Planは既にmetadata主体で、描画用Full sourceを読み込む前に寸法とGeometryの事前確認を返す（v0.20にも同系統の実装がある）。旧計測値を現行性能の根拠とせず、Plan成功と実画像生成を区別する。Whole Beforeの独立Geometry、操作別Draft／Full、StageCache非制御の現行契約は[architecture](../../architecture.md#current-lightcraft-v0240-managed-preview-connection)を参照する。
 
 ### 履歴：WB Native API Phase 1
 

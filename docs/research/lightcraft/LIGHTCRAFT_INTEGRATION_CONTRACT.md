@@ -31,6 +31,8 @@ GenzoRoomは通信・session・操作エラーを扱い、原本の意図しな�
 - GPU execution詳細、CPU fallbackの内部理由
 - 内部Render Plan全体、エンジン内部buffer・allocation情報
 
+現行の動的表示契約（Region PlanとRender、Whole BeforeとRegion比較の区別、操作別Draft／Full）は[architectureの現行Preview契約](../../architecture.md#current-lightcraft-v0240-managed-preview-connection)を参照する。旧工程の性能測定値・StageCache制御・Whole Beforeの同一Geometry条件は当時の履歴であり、現行の接続要件ではない。
+
 診断専用の内部情報をPreview成功判定の必須条件にしない。LightCraft標準APIで実現できる機能には独自APIを追加せず、標準APIが不足する場合のみ必要な情報・操作を公開する最小限のNative patchを追加する。
 
 ## Native patchと成果物の管理

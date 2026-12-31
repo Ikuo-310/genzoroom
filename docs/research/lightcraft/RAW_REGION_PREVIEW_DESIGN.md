@@ -1,6 +1,6 @@
 # RAW Region Preview：工程C 実装前設計
 
-2026-10-24（Asia/Tokyo）。初回調査基準GenzoRoom `79e198ede4750f52fbed9116d6351597f62755c3`、`feature/lightcraft-integration`。B1は[Windows受入記録](RAW_ADAPTIVE_PREVIEW_DESIGN.md#b1-windows-acceptance)により完了。§1〜10は初回設計、**C0契約固定の完了記録・厳密な規則は§11を正本**とする。**この冒頭および各工程末尾の未実装・未着手状態は当時の記録**であり、C1 Native/Backendは§12、C2実装と最終Windows受入は§13〜§17、現在の機能完了と性能課題の扱いは§18を正本とする。閾値や性能目標の候補を受入済み仕様と読まないこと。
+2026-10-24（Asia/Tokyo）。初回調査基準GenzoRoom `79e198ede4750f52fbed9116d6351597f62755c3`、`feature/lightcraft-integration`。B1は[Windows受入記録](RAW_ADAPTIVE_PREVIEW_DESIGN.md#b1-windows-acceptance)により完了。§1〜10は初回設計、**C0当時の契約固定・厳密な規則は§11に記録する。****この冒頭および各工程末尾の未実装・未着手状態は当時の記録**であり、C1 Native/Backendは§12、C2実装と最終Windows受入は§13〜§17、v0.14.0時点の機能完了と性能課題の扱いは§18に記録する。閾値や性能目標の候補を受入済み仕様と読まないこと。現行v0.24.0の契約は[architecture](../../architecture.md#current-lightcraft-v0240-managed-preview-connection)を参照する。
 
 ## 1. 調査根拠と確認済み事実
 
@@ -533,6 +533,8 @@ C2-C途中のgeometry原因は履歴として保持する。初期の1:1 Region 
 C2が満たしたのはWhole密度が十分なFitではWhole-only、高Zoomで不足する部分だけFull RAW RegionをWhole base上へ表示し、Pan/Zoom、Draft→Full、Before/After pair、stale/failure時のWhole fallbackを行う設計目的である。§17末尾のC3未着手記載は当時の工程状態であり、現在の完了状態と性能調査結果は次節に記録する。
 
 ## 18. RAW Preview機能完了と性能課題の扱い（2026-10-26）
+
+> **履歴注記（2026-12-31）：** 以下はv0.14.0の計測・判断を保存する。現行v0.24.0ではRegion Planは既にmetadata主体でFull sourceの描画用ロードはRender側にある（v0.20.0にも同系統の実装）。旧Planの処理時間や将来候補を現行仕様と扱わない。Whole Before単独切替ではAfterとのGeometry一致を要求せず、Region比較時のみ共通Geometryと表示範囲を要求する。現行契約は[architecture](../../architecture.md#current-lightcraft-v0240-managed-preview-connection)を参照する。
 
 RAW PreviewはLightCraft v0.14.0統合の機能として完了した。対象はWhole Draft/Full、Native geometryとDPR、Region、Pan/Zoom、Before/After、stale result handling、Recipe restore/RAW Reset、LightCraft v0.14.0追随、RAW Viewer Smoke、Developer Diagnostics RAW Viewer Benchmarkである。C2のWindows実機受入は§17、v0.14.0の更新確認は[追随調査](LIGHTCRAFT_0_14_UPGRADE_REVIEW.md)、Smoke/Benchmarkの手順は[UPDATE_GUIDE](UPDATE_GUIDE.md)を参照。ここでいう完了はこのPreview統合の受入範囲を指し、RAW Export、Scope、将来の画質向上を含めない。
 
