@@ -154,7 +154,7 @@ async def benchmark(raw_file):
     binary = None
     for repeat in range(4):
         manager = await ready_manager()
-        raw = LightCraftRawSession(manager, stage_cache='off', diagnostics=True)
+        raw = LightCraftRawSession(manager, diagnostics=True)
         try:
             if binary is not None and binary != manager.status().executable_sha256:
                 raise RuntimeError('benchmark_binary_changed')

@@ -51,9 +51,7 @@ class WBProcess(native.RawProcess):
                 {'name': 'render_preview', 'inputSchema': {'properties': {'before': {'type': 'boolean'},
                     'include_frame': {'type': 'boolean'},
                     **({'quality': {'type': 'string', 'enum': ['draft', 'full']},
-                        'preview_contract': {'type': 'integer', 'enum': [1]},
-                        'stage_cache': {'type': 'string', 'enum': ['off', 'on']},
-                        'stage_cache_budget_bytes': {'type': 'integer'}} if self.adaptive_supported else {})}}}]})
+                        'preview_contract': {'type': 'integer', 'enum': [1]}} if self.adaptive_supported else {})}}}]})
         if message['method'] == 'tools/call':
             name, args = message['params']['name'], message['params']['arguments']
             if name == 'get_develop':

@@ -122,7 +122,6 @@ def test_sharpen_overlay_preview_echoes_mode_without_settings_mutation(local, tm
 @pytest.mark.parametrize("native,code,status", [
     ("preview_invalid_quality", "raw_invalid_preview_request", 400),
     ("preview_invalid_contract", "raw_invalid_preview_request", 400),
-    ("preview_invalid_stage_cache", "raw_invalid_preview_request", 400),
     ("preview_unsupported", "raw_preview_unsupported", 503),
     ("preview_geometry_unavailable", "raw_preview_geometry_unavailable", 502),
     ("preview_geometry_mismatch", "raw_preview_geometry_unavailable", 502),
@@ -145,17 +144,6 @@ def test_safe_native_tool_errors(local, tmp_path, monkeypatch, native, code, sta
         finally:
             await api.close()
     asyncio.run(run())
-
-
-@pytest.mark.parametrize("budget", [None, "0", "-1", "1073741825", "1.5"])
-def test_internal_stage_cache_requires_finite_budget(monkeypatch, budget):
-    monkeypatch.setenv("GENZOROOM_RAW_STAGE_CACHE", "on")
-    if budget is None:
-        monkeypatch.delenv("GENZOROOM_RAW_STAGE_CACHE_BUDGET_BYTES", raising=False)
-    else:
-        monkeypatch.setenv("GENZOROOM_RAW_STAGE_CACHE_BUDGET_BYTES", budget)
-    with pytest.raises(LightCraftError, match="raw_invalid_preview_request"):
-        adapter.LightCraftRawSession(None)
 
 
 @pytest.mark.parametrize("kind", ["after", "before"])

@@ -21,7 +21,7 @@ async def measure(raw_file, binary, expected_native=(3990, 3000)):
     engine = None
     for repeat in range(4):
         manager = LightCraftManager(environment={**os.environ, 'GENZOROOM_LIGHTCRAFT_EXE': str(binary)}, gpu_backend='dx12')
-        raw = LightCraftRawSession(manager, stage_cache='off', diagnostics=True)
+        raw = LightCraftRawSession(manager, diagnostics=True)
         try:
             await manager.start()
             async with asyncio.timeout(60):
@@ -67,7 +67,7 @@ async def measure(raw_file, binary, expected_native=(3990, 3000)):
         values.update({k: [t['regionPlan'][k] for t in selected] for k in selected[0]['regionPlan'] if k != 'sourceKind'})
         summary[phase] = {k: {'min': min(v), 'median': statistics.median(v), 'max': max(v)} for k, v in values.items()}
     return {'schemaVersion': 1, 'engine': engine, 'conditions': {'warmups': 1, 'measured': 3,
-            'wholeRequestedSide': 1024, 'regionWindow': {'width': 768, 'height': 576}, 'stageCache': 'off'},
+            'wholeRequestedSide': 1024, 'regionWindow': {'width': 768, 'height': 576}},
             'samples': rows, 'statistics': summary,
             'limitations': ['backendAdapterOnlyNoFrontendDecodeOrViewerAdopt',
                             'sameDocumentSecondPlanAndOnePanOnly', 'newDocumentPerRepeat',

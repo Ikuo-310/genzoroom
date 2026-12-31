@@ -129,7 +129,7 @@ def test_isolated_session_settings_size_and_cleanup(tmp_path, monkeypatch, failu
             return owned
     class Session:
         def __init__(self, manager, **kw):
-            assert manager is owned and kw == {"stage_cache": "off"}
+            assert manager is owned and not kw
         async def open_raw(self, key, path):
             assert key == str(ASSET) and path == str(source)
             calls.append("open")

@@ -74,9 +74,7 @@ def enable(child):
             properties = {'before': {'type': 'boolean'}}
             if child.adaptive_supported:
                 properties.update(quality={'type':'string','enum':['draft','full']},
-                    preview_contract={'type':'integer','enum':[1]}, include_frame={'type':'boolean'},
-                    stage_cache={'type':'string','enum':['off','on']},
-                    stage_cache_budget_bytes={'type':'integer'})
+                    preview_contract={'type':'integer','enum':[1]}, include_frame={'type':'boolean'})
             return reply(child.stdout,message,{'tools':[tool(),{'name':'render_preview','inputSchema':{'properties':properties}}]})
         if message['method'] != 'tools/call' or message['params']['name'] != 'render_region_preview':
             return old(message)

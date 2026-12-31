@@ -311,7 +311,7 @@ class LightCraftMCP:
                 try:
                     value = _decode(item["text"].encode()) if item.get("type") == "text" and len(item.get("text", "")) <= 256 else None
                     codes = {"preview_invalid_quality": "raw_invalid_preview_request", "preview_invalid_contract": "raw_invalid_preview_request",
-                        "preview_invalid_stage_cache": "raw_invalid_preview_request", "preview_unsupported": "raw_preview_unsupported",
+                        "preview_unsupported": "raw_preview_unsupported",
                         "preview_geometry_unavailable": "raw_preview_geometry_unavailable", "preview_geometry_mismatch": "raw_preview_geometry_unavailable",
                         "preview_budget_exceeded": "raw_preview_budget_exceeded", "preview_render_failed": "raw_invalid_preview"}
                     if isinstance(value, dict) and set(value) == {"code"} and value["code"] in codes:

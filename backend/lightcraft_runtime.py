@@ -759,7 +759,7 @@ class LightCraftManager:
                     lightcraft_log('region.tempCleanupFailed', level='warn', generation=generation, errorCode=error.code)
 
     async def _raw_preview(self, generation, photo_id, max_side, *, timeout, before=False,
-                           quality=None, stage_cache="off", stage_cache_budget_bytes=None, crop_edit=None, include_frame=False,
+                           quality=None, crop_edit=None, include_frame=False,
                            simple_crop=False, point_color_range_index=None, sharpen_preview=None):
         session = self._raw_session(generation)
         if before and not await self._raw_before_supported(generation):

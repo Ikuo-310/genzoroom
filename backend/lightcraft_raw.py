@@ -774,7 +774,7 @@ async def _finish_future(future):
 
 
 class LightCraftRawSession:
-    def __init__(self, manager, *, timeouts=None, stage_cache=None, stage_cache_budget_bytes=None, diagnostics=False):
+    def __init__(self, manager, *, timeouts=None, diagnostics=False):
         self.manager = manager
         self._timeouts = timeouts or RawTimeouts()
         self._lock = asyncio.Lock()
@@ -806,11 +806,6 @@ class LightCraftRawSession:
         self._reset_task = self._close_task = None
         self._closed = False
         self._diagnostics = diagnostics
-        self._stage_mode = os.environ.get("GENZOROOM_RAW_STAGE_CACHE", "off") if stage_cache is None else stage_cache
-        budget = os.environ.get("GENZOROOM_RAW_STAGE_CACHE_BUDGET_BYTES", "") if stage_cache is None else str(stage_cache_budget_bytes or "")
-        if self._stage_mode not in ("off", "on") or self._stage_mode == "on" and (len(budget) > 10 or not budget.isascii() or not budget.isdigit() or not 0 < int(budget) <= 1024**3):
-            raise LightCraftError("raw_invalid_preview_request")
-        self._stage_budget = int(budget) if self._stage_mode == "on" else None
         self._preview_trials = 0
 
     def reserve_control(self):

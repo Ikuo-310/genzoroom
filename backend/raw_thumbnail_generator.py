@@ -43,7 +43,7 @@ async def render_raw_thumbnail(asset_id, source_path, recipe, *, manager=None):
     """Use only a cloned runtime; even an injected editing manager is never started or mutated."""
     template = manager or LightCraftManager()
     owned = template.diagnostic_manager(template._gpu_backend)
-    session = LightCraftRawSession(owned, stage_cache="off")
+    session = LightCraftRawSession(owned)
     try:
         await owned.start()
         async with asyncio.timeout(20):
