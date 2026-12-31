@@ -45,7 +45,8 @@ def test_before_native_cache_key_and_read_only_state(tmp_path):
             cached = await raw.request_preview(handle, changed.revision, kind="before")
             assert cached.data == before.data and cached.revision == changed.revision
             assert child.render_count == 1
-            for name, value in (("crop", {"x": .1}), ("orientation", 6)):
+            for name, value, digest in (("crop", {"x": .1}, "c"), ("orientation", 6, "d")):
+                child.before_digest = digest * 16
                 child.photos[1]["settings"][name] = value
                 changed = await raw.get_settings(handle)
                 assert raw.before_key(handle) != key
@@ -56,6 +57,9 @@ def test_before_native_cache_key_and_read_only_state(tmp_path):
             assert raw.before_key(handle, 512) != key
             await raw.request_preview(handle, changed.revision, 512, kind="before")
             assert child.render_count == 4
+            child.before_digest = "e" * 16
+            with pytest.raises(LightCraftError, match="lightcraft_invalid_preview"):
+                await raw.request_preview(handle, changed.revision, 512, kind="before", serial=1)
             # Selection invalidates both the in-memory PNG and document-specific opaque key.
             other, _ = await raw.open_raw("b", files[1])
             assert raw.before_key(other) != key

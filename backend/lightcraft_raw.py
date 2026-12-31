@@ -1013,6 +1013,12 @@ class LightCraftRawSession:
         if revision is None:
             self._revision += 1
             revision = self._revision
+        if photo.before_fingerprint and photo.settings_json and settings != photo.settings_json:
+            # Native hashes the import look with the current crop and orientation.
+            updated = json.loads(settings)
+            if any(updated.get(k) != v for k, v in self._before_geometry(photo).items()):
+                photo.before_fingerprint = ""
+                self._before_cache = None
         photo.settings_json = settings
         photo.applied_revision = revision
         if photo.requested_revision <= revision:
@@ -3075,7 +3081,7 @@ class LightCraftRawSession:
             ticket.interaction_sequence = interaction_sequence
             self._pending = ticket
         if kind == "before" and quality is None:
-            # v0.20 reports its immutable import fingerprint with the rendered Before metadata.
+            # The effective Before fingerprint arrives with the rendered image.
             quality = "full"
         ticket.mode = mode
         ticket.point_color_range_index = point_color_range_index
@@ -3315,8 +3321,6 @@ class LightCraftRawSession:
                     del result
                     data, w, h = image[:3]
                     metadata, scope_data = image[3:5]
-                    if ticket.kind == "before" and metadata is not None:
-                        photo.before_fingerprint = metadata["beforeFingerprint"]
                     actual_quality = "full" if frame_only or simple_crop else ticket.quality
                     self._preview_trials += 1
                     digest = None
@@ -3347,6 +3351,8 @@ class LightCraftRawSession:
                                              sharpen_preview=ticket.sharpen_preview,
                                              scope_data=scope_data)
                         if ticket.kind == "before":
+                            # Geometry may have changed while PNG validation released the lock.
+                            photo.before_fingerprint = metadata["beforeFingerprint"]
                             self._before_cache = frame
                         ticket._finish(frame)
                         lightcraft_log("preview.completed", level="debug", generation=self._generation,

@@ -302,6 +302,9 @@ def test_real_native_region_before_after_draft_and_rotated_geometry(tmp_path):
             state = await raw.apply_geometry(handle, {'type':'rotateRight','params':{}}, state.revision)
             state = await raw.apply_geometry(handle, {'type':'flipHorizontal','params':{}}, state.revision)
             state = await raw.apply_geometry(handle, {'type':'set','params':{'rect':[.1,.1,.9,.9]}}, state.revision)
+            rotated_before = await raw.request_preview(handle, state.revision, kind='before', max_side=512, quality='full')
+            assert rotated_before.key != before.key
+            assert rotated_before.frame['geometryId'] != before.frame['geometryId']
             whole = await raw.request_preview(handle,state.revision,max_side=512,quality='full')
             plan = await raw.request_region(handle,region_target(raw,handle,whole.frame,state.revision,
                 kind='after',quality='full',operation='plan'),operation='plan')

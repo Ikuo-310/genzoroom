@@ -1017,7 +1017,7 @@ class RawProcess(FakeProcess):
                             settings = self.photos[args["id"]]["settings"]
                             metadata = {"id": args["id"], "width": 16, "height": 12,
                                         "kind": "after" if self.before_wrong_kind else "before",
-                                        "quality": args.get("quality", "full"), "beforeFingerprint": "b" * 16,
+                                        "quality": args.get("quality", "full"), "beforeFingerprint": getattr(self, "before_digest", "b" * 16),
                                         "geometry": {name: settings.get(name) for name in ("crop", "orientation")},
                                         "histogram": metadata["histogram"]}
                             result["content"][1]["text"] = json.dumps(metadata)

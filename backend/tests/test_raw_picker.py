@@ -28,6 +28,41 @@ def pick(doc, frame):
     return body(doc) | {'kind': 'wbPick', 'metadata': {}, 'frame': frame}
 
 
+def test_retained_before_region_and_picker_after_exposure(local, tmp_path, monkeypatch):
+    from tests.raw_document_helpers import change
+    from tests.test_raw_history_api import commit_body
+    from tests.test_raw_region import enable, target
+
+    async def run():
+        api, manager, children, _ = await start(tmp_path, local, monkeypatch)
+        child = children[0]
+        child.adaptive_supported = True
+        child.wb_candidate['mode'] = 'custom'
+        try:
+            async with client(local) as http:
+                doc = await initialize(http, local)
+                before = await rendered(http, doc, 'before')
+                await rendered(http, doc)
+                await manager._raw_wb_supported(doc['generation'])
+                enable(child)
+                doc = await change(http, doc, 1.)
+                assert ('after', 'full') not in api._region_geometry
+                assert all(k[0] == 'before' for k in api._wb_frames)
+                doc = await operation(http, doc, 'commit', commit_body(doc))
+                after = await rendered(http, doc, serial=2)
+                for frame in (after, before):
+                    t = target(api.raw, api._raw_handle, kind=frame['kind'])
+                    t['geometryId'] = frame['geometryId']
+                    response = await http.post(f'/api/raw/documents/{doc["handle"]}/region',
+                        json={'workspaceId': api.workspace, 'operation': 'render', 'target': t})
+                    assert response.status_code == 200, response.text
+                result = await operation(http, doc, 'operate', pick(doc, before))
+                assert result['wb']['mode'] == 'custom'
+        finally:
+            await api.close()
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize('kind', ['before', 'after'])
 def test_picker_one_snapshot_noop_navigation_reopen_and_frozen_retry(local, tmp_path, monkeypatch, kind):
     async def run():
@@ -70,6 +105,12 @@ def test_picker_one_snapshot_noop_navigation_reopen_and_frozen_retry(local, tmp_
                 state = (await http.post(f'/api/raw/documents/{reopened["handle"]}/settings',
                     json={k: reopened[k] for k in ('workspaceId', 'generation', 'documentToken')})).json()
                 assert state['wb']['mode'] == 'custom' and state['values']['wb.temp'] == 6000
+                if kind == 'before':
+                    current = await operation(http, reopened, 'initialize')
+                    assert current['beforeKey'] != doc['beforeKey']
+                    assert ('before', 'full') not in api._region_geometry
+                    stale = await http.post(url(current) + '/operate', json=pick(current, latest_frame))
+                    assert stale.json()['code'] == 'raw_wb_geometry_mismatch'
                 assert len(child.wb_requests) == before_retry
         finally:
             await api.close()

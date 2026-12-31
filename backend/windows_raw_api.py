@@ -898,10 +898,7 @@ class RawPreviewApi:
                     values = validate_controls(body["values"], self._wb_available)
                     snapshot = await self.raw.set_controls(self._raw_handle, values, doc["revision"])
                 confirmed = controls_state(snapshot)
-                doc["revision"] = snapshot.revision
-                doc.update(self._edit_budget())
-                doc["settingsFingerprint"] = self._fingerprint(snapshot.settings)
-                self._wb_available = confirmed["wb"]["available"]
+                self._confirmed(doc, snapshot, confirmed)
                 lightcraft_log("raw.controls.confirmed", level="debug", generation=doc["generation"], revision=doc["revision"])
                 return JSONResponse({**doc, **confirmed})
             if method == "GET":
@@ -1326,13 +1323,18 @@ class RawPreviewApi:
                     headers['X-Raw-Mode'] = 'crop-edit'
                     headers['X-Raw-Crop'] = json.dumps({**frame.crop_display,'settingsFingerprint':doc['settingsFingerprint']}, separators=(',',':'))
                 else:
+                    if kind == 'before':
+                        # The viewer owns a single Before URL, replaced on size or quality changes.
+                        self._region_geometry = {k: v for k, v in self._region_geometry.items() if k[0] != 'before'}
+                        self._wb_frames = {k: v for k, v in self._wb_frames.items() if k[0] != 'before'}
                     self._region_geometry[(kind, frame.quality)] = (doc["revision"], native_frame["geometryId"], native_geometry)
                     # Retained overlay bases may use a former Whole size. Attest exact render conditions, bounded per owner.
                     key = (kind, frame.quality, body['maxSide'], native_frame['geometryId'])
                     self._wb_frames.pop(key, None)
                     self._wb_frames[key] = (doc['revision'], doc.get('beforeKey'), native_geometry)
                     while len(self._wb_frames) > 16:
-                        self._wb_frames.pop(next(iter(self._wb_frames)))
+                        # After resizes cannot evict the viewer's one cached Before.
+                        self._wb_frames.pop(next(k for k in self._wb_frames if k[0] == 'after'))
         if frame.key:
             headers["X-Raw-Before-Key"] = frame.key
         response_body = frame.data if frame.scope_data is None else b"".join((
@@ -1367,14 +1369,26 @@ class RawPreviewApi:
         if self.raw.status().state == "synced" and self.raw.recipe_identity(self._raw_handle) != self._history_identity:
             raise LightCraftError("raw_stale_handle")
 
-    def _confirmed(self, doc, snapshot):
+    def _confirmed(self, doc, snapshot, confirmed=None):
+        budget = self._edit_budget()
         if doc["revision"] != snapshot.revision:
-            self._region_geometry.clear()
-            self._wb_frames.clear()
+            # Only a retained Before Whole can outlive an edit. Its key binds the
+            # document, generation and effective crop/orientation; After never carries over.
+            before = budget['beforeKey']
+            self._wb_frames = {
+                k: (snapshot.revision, key, native)
+                for k, (revision, key, native) in self._wb_frames.items()
+                if k[0] == 'before' and revision == doc['revision'] and before and before == key == doc.get('beforeKey')
+            }
+            self._region_geometry = {
+                (kind, quality): (snapshot.revision, geometry, native)
+                for (kind, quality, _side, geometry), (_, _, native) in self._wb_frames.items()
+                if self._region_geometry.get((kind, quality)) == (doc['revision'], geometry, native)
+            }
         doc["revision"] = snapshot.revision
         doc["settingsFingerprint"] = self._fingerprint(snapshot.settings)
-        doc.update(self._edit_budget())
-        self._wb_available = controls_state(snapshot)["wb"]["available"]
+        doc.update(budget)
+        self._wb_available = (confirmed or controls_state(snapshot))["wb"]["available"]
 
     async def _history_load(self, doc):
         from raw_recipe_store import get_raw_history, InvalidRawRecipe, StoreUnavailable

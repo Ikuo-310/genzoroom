@@ -278,10 +278,17 @@ def test_actual_native_geometry_history_reload_and_preview(local, tmp_path, monk
             asset = doc['assetId']
             doc = await operation(http, doc, 'initialize')
             try:
+                from tests.test_raw_picker import rendered, pick
+                old_before = await rendered(http, doc, 'before', side=64)
                 for intent in [op('set', rect=[.1, .2, .8, .9]), op('aspect', aspect=[4, 5]), op('aspect', aspect='toggle'),
                                op('aspect', aspect='current'), op('swap'), op('straighten', angle=-12),
                                op('straighten', angle=12), op('rotateRight'), op('flipHorizontal'), op('flipVertical')]:
                     doc = await operate(http, doc, intent)
+                assert ('before', 'full') not in api._region_geometry
+                stale = await http.post(url(doc) + '/operate', json=pick(doc, old_before))
+                assert stale.json()['code'] == 'raw_wb_geometry_mismatch'
+                new_before = await rendered(http, doc, 'before', side=64, serial=2)
+                assert new_before['geometryId'] != old_before['geometryId']
                 # Formal panel uses orientation-independent decimal ratios and explicit lock targets.
                 doc = await operate(http, doc, op('aspect', aspect=[17, 22], orientation='crop'))
                 assert sorted(doc['crop']['aspect']) == [1700, 2200]
